@@ -147,6 +147,19 @@ Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize 
 
 The optional `diffstat` or `changes` request is omitted from the result when the Bitbucket instance does not provide it.
 
+## Roadmap
+
+Planned areas for future releases include:
+
+- [ ] Follow pagination for complete Cloud `diffstat` and Server/Data Center `changes` results.
+- [ ] Add request timeouts, retry handling, and clearer rate-limit diagnostics.
+- [ ] Provide normalized pull request output while retaining access to provider-specific fields.
+- [ ] Add read-only tools for listing pull requests and retrieving commits, comments, and build status.
+- [ ] Offer an optional Streamable HTTP transport while keeping stdio as the default.
+- [ ] Publish versioned releases with simpler installation and upgrade paths.
+
+The project will remain read-only. Approving, merging, commenting, and other Bitbucket write operations are not planned. Ideas and implementation proposals are welcome through [GitHub issues](https://github.com/inceon/bitbucket-mcp/issues).
+
 ## Development
 
 ```bash
