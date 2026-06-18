@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a focused, read-only improvement
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: What problem should this solve for MCP users?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe inputs, outputs, and relevant Cloud or Server/Data Center differences.
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Project scope
+      options:
+        - label: This proposal is read-only and does not modify Bitbucket data.
+          required: true

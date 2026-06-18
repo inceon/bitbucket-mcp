@@ -1,17 +1,56 @@
 # Bitbucket MCP Server
 
-A read-only Model Context Protocol server for retrieving pull request metadata and diffs from Bitbucket Cloud or Bitbucket Server/Data Center. It uses the official TypeScript MCP SDK and stdio transport.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/inceon/bitbucket-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/inceon/bitbucket-mcp/actions/workflows/ci.yml)
+![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933)
+![MCP](https://img.shields.io/badge/Model_Context_Protocol-stdio-5A45FF)
 
-## Installation
+A production-focused, read-only [Model Context Protocol](https://modelcontextprotocol.io/) server for retrieving pull request metadata and diffs from Bitbucket Cloud and Bitbucket Server/Data Center.
 
-Requires Node.js 18 or newer.
+## Features
+
+- Supports Bitbucket Cloud and self-hosted Bitbucket Server/Data Center.
+- Exposes focused `get_pull_request` and `get_pull_request_diff` tools.
+- Supports bearer tokens and basic authentication.
+- Returns raw diffs plus structured changed-file data when Bitbucket provides it.
+- Caps large diffs without breaking UTF-8 characters.
+- Uses stdio without writing protocol-breaking logs to stdout.
+- Performs read-only API requests. It cannot approve, merge, comment, or modify repositories.
+
+## Quick start
+
+Requires a supported Node.js LTS release (Node.js 22 or newer).
 
 ```bash
+git clone https://github.com/inceon/bitbucket-mcp.git
+cd bitbucket-mcp
 npm install
 npm run build
+cp .env.example .env
 ```
 
-For local development, run `npm run dev`. For the compiled server, run `npm start`.
+Set `BITBUCKET_URL` and `BITBUCKET_TOKEN` in your MCP client configuration, then launch the compiled server with `node dist/index.js`. The server intentionally does not load `.env` files itself; MCP clients should pass environment variables directly.
+
+## Authentication
+
+Bearer authentication is the default and is recommended for Bitbucket Server/Data Center personal access tokens:
+
+```bash
+BITBUCKET_URL=https://bitbucket.example.com/bitbucket
+BITBUCKET_TOKEN=your-personal-access-token
+BITBUCKET_AUTH_TYPE=bearer
+```
+
+For Bitbucket Cloud API tokens or app passwords that require basic authentication:
+
+```bash
+BITBUCKET_URL=https://api.bitbucket.org
+BITBUCKET_TOKEN=your-api-token-or-app-password
+BITBUCKET_AUTH_TYPE=basic
+BITBUCKET_USERNAME=your-bitbucket-username
+```
+
+Grant the credential only the repository read permissions needed to view pull requests and source code. Never commit credentials or put real tokens in issue reports.
 
 ## Environment variables
 
@@ -23,7 +62,7 @@ For local development, run `npm run dev`. For the compiled server, run `npm star
 | `BITBUCKET_USERNAME` | For basic auth | - | Username paired with the token for basic auth |
 | `BITBUCKET_MAX_DIFF_BYTES` | No | `1000000` | Maximum UTF-8 byte size returned in `rawDiff` |
 
-The server writes startup errors only to stderr and never logs credentials.
+The server writes startup errors only to stderr and redacts configured credentials from Bitbucket HTTP error snippets.
 
 ## MCP configuration
 
@@ -56,9 +95,11 @@ BITBUCKET_URL = "https://api.bitbucket.org"
 BITBUCKET_TOKEN = "your-token"
 ```
 
-## Tools
+## Available tools
 
-Retrieve pull request metadata:
+### `get_pull_request`
+
+Returns pull request metadata, including its description, state, author, reviewers, branches, timestamps, and links.
 
 ```json
 {
@@ -71,7 +112,9 @@ Retrieve pull request metadata:
 }
 ```
 
-Retrieve the raw diff and structured changed files when available:
+### `get_pull_request_diff`
+
+Returns the raw diff and structured changed files when available.
 
 ```json
 {
@@ -104,9 +147,22 @@ Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize 
 
 The optional `diffstat` or `changes` request is omitted from the result when the Bitbucket instance does not provide it.
 
-## Verification
+## Development
 
 ```bash
-npm run build
-npm test
+npm run dev        # Run directly from TypeScript
+npm run build      # Compile to dist/
+npm test           # Run the test suite once
+npm run test:watch # Run tests in watch mode
+npm run check      # Build and test, matching CI
 ```
+
+The command registry keeps each MCP tool isolated under `src/tools`. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## Security
+
+This server handles credentials in memory and sends them only to the configured `BITBUCKET_URL`. Review that URL carefully before starting the server. To report a vulnerability privately, follow [SECURITY.md](SECURITY.md).
+
+## License
+
+Released under the [MIT License](LICENSE).

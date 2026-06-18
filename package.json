@@ -2,8 +2,30 @@
   "name": "my-bitbucket-mcp",
   "version": "1.0.0",
   "description": "Read-only MCP server for Bitbucket Cloud and Bitbucket Server/Data Center pull requests",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inceon/bitbucket-mcp.git"
+  },
+  "homepage": "https://github.com/inceon/bitbucket-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/inceon/bitbucket-mcp/issues"
+  },
+  "keywords": [
+    "bitbucket",
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "codex",
+    "typescript"
+  ],
   "type": "module",
   "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "bin": {
     "bitbucket-mcp": "dist/index.js"
   },
@@ -11,10 +33,13 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run build && npm test",
+    "prepack": "npm run build"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
