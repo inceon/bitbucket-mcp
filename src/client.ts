@@ -12,6 +12,18 @@ export interface PullRequestDiff {
   truncated: boolean;
 }
 
+export type CommentLineType = "added" | "removed" | "context";
+export type CommentLineSide = "old" | "new";
+
+export interface PullRequestCommentInput {
+  comment: string;
+  filePath?: string;
+  sourceFilePath?: string;
+  line?: number;
+  lineType?: CommentLineType;
+  lineSide?: CommentLineSide;
+}
+
 function appendApiPath(url: URL, marker: string): URL {
   const normalized = new URL(url.origin);
   const path = url.pathname.replace(/\/+$/, "");
@@ -52,6 +64,7 @@ export class BitbucketClient {
   private readonly username?: string;
   private readonly authType: BitbucketConfig["authType"];
   private readonly maxDiffBytes: number;
+  private readonly enableWriteTools: boolean;
   private readonly fetchFunction: FetchFunction;
 
   constructor(config: BitbucketConfig, fetchFunction: FetchFunction = fetch) {
@@ -72,6 +85,7 @@ export class BitbucketClient {
     this.username = config.username;
     this.authType = config.authType;
     this.maxDiffBytes = config.maxDiffBytes;
+    this.enableWriteTools = config.enableWriteTools;
     this.fetchFunction = fetchFunction;
   }
 
@@ -117,6 +131,59 @@ export class BitbucketClient {
     }
   }
 
+  async addPullRequestComment(
+    workspace: string,
+    repository: string,
+    pullRequestId: number,
+    input: PullRequestCommentInput,
+  ): Promise<unknown> {
+    if (!this.enableWriteTools) {
+      throw new Error(
+        "Comment creation is disabled. Set BITBUCKET_ENABLE_WRITE_TOOLS=true to enable write tools.",
+      );
+    }
+
+    const endpoint = `${this.pullRequestPath(workspace, repository, pullRequestId)}/comments`;
+    const body = this.provider === "cloud"
+      ? this.cloudCommentBody(input)
+      : this.serverCommentBody(input);
+
+    return this.requestJson(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  private cloudCommentBody(input: PullRequestCommentInput): Record<string, unknown> {
+    const body: Record<string, unknown> = { content: { raw: input.comment } };
+    if (input.filePath) {
+      const inline: Record<string, unknown> = { path: input.filePath };
+      if (input.line !== undefined && input.lineSide) {
+        inline[input.lineSide === "new" ? "to" : "from"] = input.line;
+      }
+      body.inline = inline;
+    }
+    return body;
+  }
+
+  private serverCommentBody(input: PullRequestCommentInput): Record<string, unknown> {
+    const body: Record<string, unknown> = { text: input.comment };
+    if (input.filePath) {
+      const anchor: Record<string, unknown> = { path: input.filePath };
+      if (input.sourceFilePath) {
+        anchor.srcPath = input.sourceFilePath;
+      }
+      if (input.line !== undefined && input.lineType && input.lineSide) {
+        anchor.line = input.line;
+        anchor.lineType = input.lineType.toUpperCase();
+        anchor.fileType = input.lineSide === "new" ? "TO" : "FROM";
+      }
+      body.anchor = anchor;
+    }
+    return body;
+  }
+
   private pullRequestPath(workspace: string, repository: string, pullRequestId: number): string {
     const encodedWorkspace = encodePathSegment(workspace);
     const encodedRepository = encodePathSegment(repository);
@@ -141,8 +208,8 @@ export class BitbucketClient {
     return `Bearer ${this.token}`;
   }
 
-  private async requestJson(endpoint: string): Promise<unknown> {
-    const response = await this.request(endpoint, "application/json");
+  private async requestJson(endpoint: string, init: RequestInit = {}): Promise<unknown> {
+    const response = await this.request(endpoint, "application/json", init);
     return response.json() as Promise<unknown>;
   }
 
@@ -151,13 +218,15 @@ export class BitbucketClient {
     return response.text();
   }
 
-  private async request(endpoint: string, accept: string): Promise<Response> {
+  private async request(endpoint: string, accept: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("Accept", accept);
+    headers.set("Authorization", this.authorizationHeader());
+
     const response = await this.fetchFunction(`${this.baseUrl}${endpoint}`, {
-      method: "GET",
-      headers: {
-        Accept: accept,
-        Authorization: this.authorizationHeader(),
-      },
+      ...init,
+      method: init.method ?? "GET",
+      headers,
     });
 
     if (!response.ok) {

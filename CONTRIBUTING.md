@@ -7,7 +7,7 @@ Thanks for helping improve Bitbucket MCP Server. Bug fixes, documentation improv
 - Search existing issues before opening a new one.
 - Open an issue before large changes so the approach can be discussed early.
 - Do not include Bitbucket tokens, private URLs, proprietary diffs, or other credentials in issues, tests, or pull requests.
-- Keep the server read-only. Write operations are outside the project's scope.
+- Keep write operations narrowly scoped, disabled by default, and documented with explicit safety guidance. Discuss new write tools in an issue first.
 
 ## Local development
 

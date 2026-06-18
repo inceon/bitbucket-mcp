@@ -1,7 +1,7 @@
 {
   "name": "my-bitbucket-mcp",
   "version": "1.0.0",
-  "description": "Read-only MCP server for Bitbucket Cloud and Bitbucket Server/Data Center pull requests",
+  "description": "MCP server for Bitbucket pull request metadata, diffs, and opt-in comments",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/inceon/bitbucket-mcp.git"

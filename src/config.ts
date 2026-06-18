@@ -8,6 +8,7 @@ export interface BitbucketConfig {
   username?: string;
   authType: AuthType;
   maxDiffBytes: number;
+  enableWriteTools: boolean;
 }
 
 const DEFAULT_MAX_DIFF_BYTES = 1_000_000;
@@ -42,11 +43,17 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Bitbuc
     throw new ConfigError("BITBUCKET_MAX_DIFF_BYTES must be a positive integer");
   }
 
+  const rawEnableWriteTools = environment.BITBUCKET_ENABLE_WRITE_TOOLS?.trim().toLowerCase() ?? "false";
+  if (rawEnableWriteTools !== "true" && rawEnableWriteTools !== "false") {
+    throw new ConfigError("BITBUCKET_ENABLE_WRITE_TOOLS must be either 'true' or 'false'");
+  }
+
   return {
     url,
     token,
     username,
     authType: rawAuthType,
     maxDiffBytes,
+    enableWriteTools: rawEnableWriteTools === "true",
   };
 }

@@ -8,6 +8,7 @@ function config(overrides: Partial<BitbucketConfig> = {}): BitbucketConfig {
     token: "secret-token",
     authType: "bearer",
     maxDiffBytes: 1_000_000,
+    enableWriteTools: false,
     ...overrides,
   };
 }
@@ -40,10 +41,8 @@ describe("BitbucketClient", () => {
 
     await client.getPullRequest("team", "repo", 12);
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer secret-token" }) }),
-    );
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Authorization"))
+      .toBe("Bearer secret-token");
   });
 
   it("sends basic authentication when configured", async () => {
@@ -57,14 +56,8 @@ describe("BitbucketClient", () => {
 
     await client.getPullRequest("team", "repo", 12);
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          Authorization: `Basic ${Buffer.from("alice:secret-token").toString("base64")}`,
-        }),
-      }),
-    );
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Authorization"))
+      .toBe(`Basic ${Buffer.from("alice:secret-token").toString("base64")}`);
   });
 
   it("calls the Cloud pull request path", async () => {
@@ -130,5 +123,139 @@ describe("BitbucketClient", () => {
     expect(result.rawDiff).toBe("ab");
     expect(result.truncated).toBe(true);
     expect(Buffer.byteLength(result.rawDiff, "utf8")).toBeLessThanOrEqual(4);
+  });
+
+  it("creates a Cloud pull request comment with Cloud's request shape", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 88, content: { raw: "Looks good" } }), { status: 201 }),
+    );
+    const client = new BitbucketClient(config({ enableWriteTools: true }), fetchMock);
+
+    await client.addPullRequestComment("team", "repo", 7, { comment: "Looks good" });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests/7/comments",
+    );
+    const request = fetchMock.mock.calls[0]?.[1];
+    expect(request?.method).toBe("POST");
+    expect(request?.body).toBe(JSON.stringify({ content: { raw: "Looks good" } }));
+    expect(new Headers(request?.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  it("creates a Server pull request comment with Server's request shape", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 88, text: "Please revise" }), { status: 201 }),
+    );
+    const client = new BitbucketClient(
+      config({
+        url: "https://bitbucket.example.com/bitbucket",
+        enableWriteTools: true,
+      }),
+      fetchMock,
+    );
+
+    await client.addPullRequestComment("PROJ", "repo", 9, { comment: "Please revise" });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/comments",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ text: "Please revise" }));
+  });
+
+  it("rejects comment creation unless write tools are explicitly enabled", async () => {
+    const fetchMock = vi.fn<FetchFunction>();
+    const client = new BitbucketClient(config(), fetchMock);
+
+    await expect(client.addPullRequestComment("team", "repo", 7, { comment: "No write" }))
+      .rejects.toThrow("BITBUCKET_ENABLE_WRITE_TOOLS=true");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("creates a Cloud inline comment on a new line", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 91 }), { status: 201 }),
+    );
+    const client = new BitbucketClient(config({ enableWriteTools: true }), fetchMock);
+
+    await client.addPullRequestComment("team", "repo", 7, {
+      comment: "Please handle this case",
+      filePath: "src/index.ts",
+      line: 42,
+      lineType: "added",
+      lineSide: "new",
+    });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({
+      content: { raw: "Please handle this case" },
+      inline: { path: "src/index.ts", to: 42 },
+    }));
+  });
+
+  it("creates a Cloud inline comment on an old line", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 92 }), { status: 201 }),
+    );
+    const client = new BitbucketClient(config({ enableWriteTools: true }), fetchMock);
+
+    await client.addPullRequestComment("team", "repo", 7, {
+      comment: "Why remove this?",
+      filePath: "src/legacy.ts",
+      line: 15,
+      lineType: "removed",
+      lineSide: "old",
+    });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({
+      content: { raw: "Why remove this?" },
+      inline: { path: "src/legacy.ts", from: 15 },
+    }));
+  });
+
+  it("creates a Server inline comment using the effective pull request diff", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 93 }), { status: 201 }),
+    );
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com", enableWriteTools: true }),
+      fetchMock,
+    );
+
+    await client.addPullRequestComment("PROJ", "repo", 9, {
+      comment: "This branch needs a guard",
+      filePath: "src/new.ts",
+      sourceFilePath: "src/old.ts",
+      line: 27,
+      lineType: "context",
+      lineSide: "new",
+    });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({
+      text: "This branch needs a guard",
+      anchor: {
+        path: "src/new.ts",
+        srcPath: "src/old.ts",
+        line: 27,
+        lineType: "CONTEXT",
+        fileType: "TO",
+      },
+    }));
+  });
+
+  it("creates a file-level comment when no line is supplied", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 94 }), { status: 201 }),
+    );
+    const client = new BitbucketClient(config({ enableWriteTools: true }), fetchMock);
+
+    await client.addPullRequestComment("team", "repo", 7, {
+      comment: "This file needs tests",
+      filePath: "src/service.ts",
+    });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({
+      content: { raw: "This file needs tests" },
+      inline: { path: "src/service.ts" },
+    }));
   });
 });

@@ -1,8 +1,13 @@
+import { addPullRequestCommentTool } from "./add_comment.js";
 import { getPullRequestDiffTool } from "./get_diff.js";
 import { getPullRequestTool } from "./get_pr.js";
 import type { ToolHandler } from "./types.js";
 
-const handlers: ToolHandler[] = [getPullRequestTool, getPullRequestDiffTool];
+const handlers: ToolHandler[] = [
+  getPullRequestTool,
+  getPullRequestDiffTool,
+  addPullRequestCommentTool,
+];
 
 export const toolRegistry = new Map<string, ToolHandler>(
   handlers.map((handler) => [handler.name, handler]),

@@ -5,17 +5,17 @@
 ![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933)
 ![MCP](https://img.shields.io/badge/Model_Context_Protocol-stdio-5A45FF)
 
-A production-focused, read-only [Model Context Protocol](https://modelcontextprotocol.io/) server for retrieving pull request metadata and diffs from Bitbucket Cloud and Bitbucket Server/Data Center.
+A production-focused [Model Context Protocol](https://modelcontextprotocol.io/) server for retrieving pull request metadata and diffs from Bitbucket Cloud and Bitbucket Server/Data Center, with opt-in pull request comments.
 
 ## Features
 
 - Supports Bitbucket Cloud and self-hosted Bitbucket Server/Data Center.
-- Exposes focused `get_pull_request` and `get_pull_request_diff` tools.
+- Exposes focused tools for pull request metadata, diffs, and general or inline comments.
 - Supports bearer tokens and basic authentication.
 - Returns raw diffs plus structured changed-file data when Bitbucket provides it.
 - Caps large diffs without breaking UTF-8 characters.
 - Uses stdio without writing protocol-breaking logs to stdout.
-- Performs read-only API requests. It cannot approve, merge, comment, or modify repositories.
+- Keeps comment creation disabled by default and does not approve, merge, or otherwise modify pull requests.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ BITBUCKET_AUTH_TYPE=basic
 BITBUCKET_USERNAME=your-bitbucket-username
 ```
 
-Grant the credential only the repository read permissions needed to view pull requests and source code. Never commit credentials or put real tokens in issue reports.
+Grant the credential only the permissions needed for the tools you enable. Comment creation requires permission to create pull request comments. Never commit credentials or put real tokens in issue reports.
 
 ## Environment variables
 
@@ -61,6 +61,7 @@ Grant the credential only the repository read permissions needed to view pull re
 | `BITBUCKET_AUTH_TYPE` | No | `bearer` | `bearer` or `basic` |
 | `BITBUCKET_USERNAME` | For basic auth | - | Username paired with the token for basic auth |
 | `BITBUCKET_MAX_DIFF_BYTES` | No | `1000000` | Maximum UTF-8 byte size returned in `rawDiff` |
+| `BITBUCKET_ENABLE_WRITE_TOOLS` | No | `false` | Set to `true` to allow tools that modify Bitbucket, currently PR comment creation |
 
 The server writes startup errors only to stderr and redacts configured credentials from Bitbucket HTTP error snippets.
 
@@ -129,6 +130,45 @@ Returns the raw diff and structured changed files when available.
 
 Diff output includes `provider`, `pull_request_id`, `rawDiff`, optional `files`, and `truncated`. Truncation respects UTF-8 character boundaries.
 
+### `add_pull_request_comment`
+
+Creates a general, file-level, or inline line comment on a pull request. This write operation is available only when `BITBUCKET_ENABLE_WRITE_TOOLS=true` is set in the MCP server environment.
+
+General comment:
+
+```json
+{
+  "name": "add_pull_request_comment",
+  "arguments": {
+    "workspace": "my-workspace",
+    "repository": "my-repository",
+    "pull_request_id": 123,
+    "comment": "The implementation looks good. Please add a regression test for the empty input case."
+  }
+}
+```
+
+Inline comment on an added line:
+
+```json
+{
+  "name": "add_pull_request_comment",
+  "arguments": {
+    "workspace": "my-workspace",
+    "repository": "my-repository",
+    "pull_request_id": 123,
+    "comment": "Please handle an empty value here.",
+    "file_path": "src/service.ts",
+    "line": 42,
+    "line_type": "added"
+  }
+}
+```
+
+Use `line_type` values `added`, `removed`, or `context`. Added lines default to the `new` side, removed lines default to the `old` side, and context lines default to `new`; set `line_side` explicitly to place a context comment on `old`. Provide `file_path` without line fields for a file-level comment. For renamed files on Server/Data Center, `source_file_path` can identify the previous path.
+
+The authenticated Bitbucket user becomes the comment author. Review the target workspace, repository, pull request ID, and comment text before approving the tool call in your MCP client.
+
 ## Provider behavior
 
 The URL host determines the provider. `bitbucket.org` and `api.bitbucket.org` use Bitbucket Cloud; all other hosts use Server/Data Center.
@@ -138,12 +178,14 @@ Cloud URLs are normalized to one `/2.0` API prefix and use:
 - `/repositories/{workspace}/{repository}/pullrequests/{id}`
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/diff`
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/diffstat`
+- `/repositories/{workspace}/{repository}/pullrequests/{id}/comments` (`POST`, when enabled)
 
 Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize to one `/rest/api/1.0` prefix, and use:
 
 - `/projects/{project}/repos/{repository}/pull-requests/{id}`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/diff`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/changes`
+- `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`POST`, when enabled)
 
 The optional `diffstat` or `changes` request is omitted from the result when the Bitbucket instance does not provide it.
 
@@ -158,7 +200,7 @@ Planned areas for future releases include:
 - [ ] Offer an optional Streamable HTTP transport while keeping stdio as the default.
 - [ ] Publish versioned releases with simpler installation and upgrade paths.
 
-The project will remain read-only. Approving, merging, commenting, and other Bitbucket write operations are not planned. Ideas and implementation proposals are welcome through [GitHub issues](https://github.com/inceon/bitbucket-mcp/issues).
+Write operations will remain disabled by default. Approving, merging, and other high-impact Bitbucket operations are not planned. Ideas and implementation proposals are welcome through [GitHub issues](https://github.com/inceon/bitbucket-mcp/issues).
 
 ## Development
 
@@ -174,7 +216,7 @@ The command registry keeps each MCP tool isolated under `src/tools`. See [CONTRI
 
 ## Security
 
-This server handles credentials in memory and sends them only to the configured `BITBUCKET_URL`. Review that URL carefully before starting the server. To report a vulnerability privately, follow [SECURITY.md](SECURITY.md).
+This server handles credentials in memory and sends them only to the configured `BITBUCKET_URL`. Review that URL carefully before starting the server. Enabling write tools allows connected MCP clients to publish PR comments as the authenticated Bitbucket user. To report a vulnerability privately, follow [SECURITY.md](SECURITY.md).
 
 ## License
 
