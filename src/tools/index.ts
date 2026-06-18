@@ -1,0 +1,11 @@
+import { getPullRequestDiffTool } from "./get_diff.js";
+import { getPullRequestTool } from "./get_pr.js";
+import type { ToolHandler } from "./types.js";
+
+const handlers: ToolHandler[] = [getPullRequestTool, getPullRequestDiffTool];
+
+export const toolRegistry = new Map<string, ToolHandler>(
+  handlers.map((handler) => [handler.name, handler]),
+);
+
+export type { ToolHandler } from "./types.js";
