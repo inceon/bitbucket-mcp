@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { toolRegistry } from "../src/tools/index.js";
-import { parsePullRequestCommentArgs } from "../src/tools/types.js";
+import {
+  parsePullRequestCommentArgs,
+  parsePullRequestDiffArgs,
+} from "../src/tools/types.js";
 
 describe("tool registry", () => {
   it("contains both read-only pull request tools", () => {
@@ -54,5 +57,25 @@ describe("pull request comment arguments", () => {
       line_type: "removed",
       line_side: "new",
     })).toThrow("removed lines must use line_side='old'");
+  });
+});
+
+describe("pull request diff arguments", () => {
+  it("normalizes optional ignore patterns", () => {
+    expect(parsePullRequestDiffArgs({
+      workspace: "team",
+      repository: "repo",
+      pull_request_id: 7,
+      ignore_patterns: ["package-lock.json", "dist/"],
+    }).ignore_patterns).toEqual(["**/package-lock.json", "dist/**"]);
+  });
+
+  it("rejects a non-array ignore_patterns value", () => {
+    expect(() => parsePullRequestDiffArgs({
+      workspace: "team",
+      repository: "repo",
+      pull_request_id: 7,
+      ignore_patterns: "dist/**",
+    })).toThrow("ignore_patterns must be an array of glob strings");
   });
 });

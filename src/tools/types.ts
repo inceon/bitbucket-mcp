@@ -4,6 +4,7 @@ import type {
   CommentLineSide,
   CommentLineType,
 } from "../client.js";
+import { normalizeIgnorePatterns } from "../ignore.js";
 
 export interface PullRequestArgs {
   workspace: string;
@@ -18,6 +19,10 @@ export interface PullRequestCommentArgs extends PullRequestArgs {
   line?: number;
   line_type?: CommentLineType;
   line_side?: CommentLineSide;
+}
+
+export interface PullRequestDiffArgs extends PullRequestArgs {
+  ignore_patterns: string[];
 }
 
 export interface ToolHandler {
@@ -47,6 +52,22 @@ export const pullRequestInputSchema: Tool["inputSchema"] = {
   additionalProperties: false,
 };
 
+export const pullRequestDiffInputSchema: Tool["inputSchema"] = {
+  type: "object",
+  properties: {
+    ...pullRequestInputSchema.properties,
+    ignore_patterns: {
+      type: "array",
+      maxItems: 100,
+      items: { type: "string", minLength: 1, maxLength: 512 },
+      description:
+        "Optional file globs to exclude from this diff, such as dist/**, **/*.generated.ts, or package-lock.json.",
+    },
+  },
+  required: ["workspace", "repository", "pull_request_id"],
+  additionalProperties: false,
+};
+
 export function parsePullRequestArgs(args: unknown): PullRequestArgs {
   if (typeof args !== "object" || args === null) {
     throw new TypeError("Tool arguments must be an object");
@@ -67,6 +88,19 @@ export function parsePullRequestArgs(args: unknown): PullRequestArgs {
     workspace: candidate.workspace,
     repository: candidate.repository,
     pull_request_id: candidate.pull_request_id as number,
+  };
+}
+
+export function parsePullRequestDiffArgs(args: unknown): PullRequestDiffArgs {
+  const pullRequest = parsePullRequestArgs(args);
+  const candidate = args as Record<string, unknown>;
+  if (candidate.ignore_patterns !== undefined && !Array.isArray(candidate.ignore_patterns)) {
+    throw new TypeError("ignore_patterns must be an array of glob strings");
+  }
+
+  return {
+    ...pullRequest,
+    ignore_patterns: normalizeIgnorePatterns(candidate.ignore_patterns as string[] | undefined ?? []),
   };
 }
 

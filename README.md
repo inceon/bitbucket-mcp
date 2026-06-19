@@ -13,6 +13,7 @@ A production-focused [Model Context Protocol](https://modelcontextprotocol.io/) 
 - Exposes focused tools for pull request metadata, diffs, and general or inline comments.
 - Supports bearer tokens and basic authentication.
 - Returns raw diffs plus structured changed-file data when Bitbucket provides it.
+- Excludes generated files, folders, or file types through configurable glob patterns.
 - Caps large diffs without breaking UTF-8 characters.
 - Uses stdio without writing protocol-breaking logs to stdout.
 - Keeps comment creation disabled by default and does not approve, merge, or otherwise modify pull requests.
@@ -61,6 +62,7 @@ Grant the credential only the permissions needed for the tools you enable. Comme
 | `BITBUCKET_AUTH_TYPE` | No | `bearer` | `bearer` or `basic` |
 | `BITBUCKET_USERNAME` | For basic auth | - | Username paired with the token for basic auth |
 | `BITBUCKET_MAX_DIFF_BYTES` | No | `1000000` | Maximum UTF-8 byte size returned in `rawDiff` |
+| `BITBUCKET_IGNORE_PATTERNS` | No | - | Comma-separated file globs excluded from every PR diff |
 | `BITBUCKET_ENABLE_WRITE_TOOLS` | No | `false` | Set to `true` to allow tools that modify Bitbucket, currently PR comment creation |
 
 The server writes startup errors only to stderr and redacts configured credentials from Bitbucket HTTP error snippets.
@@ -123,12 +125,15 @@ Returns the raw diff and structured changed files when available.
   "arguments": {
     "workspace": "PROJECT_KEY",
     "repository": "my-repository",
-    "pull_request_id": 123
+    "pull_request_id": 123,
+    "ignore_patterns": ["dist/**", "**/*.generated.ts", "package-lock.json"]
   }
 }
 ```
 
-Diff output includes `provider`, `pull_request_id`, `rawDiff`, optional `files`, and `truncated`. Truncation respects UTF-8 character boundaries.
+Diff output includes `provider`, `pull_request_id`, `rawDiff`, optional `files`, and `truncated`. Truncation respects UTF-8 character boundaries. `ignore_patterns` are combined with `BITBUCKET_IGNORE_PATTERNS` and applied before truncation to both the raw git diff and structured file list.
+
+Patterns use repository-relative paths and support `*`, `**`, and `?`. A pattern without `/`, such as `package-lock.json` or `*.png`, matches that filename anywhere. A trailing slash excludes a directory recursively. When exclusions are active, the response includes `ignored.patterns`, `ignored.files`, and `ignored.rawDiffFiltered`. A false `rawDiffFiltered` value means Bitbucket returned a non-git diff format that could not be filtered safely; the raw response is preserved instead of silently dropping content.
 
 ### `add_pull_request_comment`
 

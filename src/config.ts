@@ -1,4 +1,5 @@
 import { ConfigError } from "./errors.js";
+import { normalizeIgnorePatterns } from "./ignore.js";
 
 export type AuthType = "basic" | "bearer";
 
@@ -9,6 +10,7 @@ export interface BitbucketConfig {
   authType: AuthType;
   maxDiffBytes: number;
   enableWriteTools: boolean;
+  ignorePatterns: string[];
 }
 
 const DEFAULT_MAX_DIFF_BYTES = 1_000_000;
@@ -48,6 +50,16 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Bitbuc
     throw new ConfigError("BITBUCKET_ENABLE_WRITE_TOOLS must be either 'true' or 'false'");
   }
 
+  let ignorePatterns: string[];
+  try {
+    const rawIgnorePatterns = environment.BITBUCKET_IGNORE_PATTERNS ?? "";
+    const patterns = rawIgnorePatterns.split(/[,\n]/).filter((pattern) => pattern.trim() !== "");
+    ignorePatterns = normalizeIgnorePatterns(patterns);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new ConfigError(`Invalid BITBUCKET_IGNORE_PATTERNS: ${message}`);
+  }
+
   return {
     url,
     token,
@@ -55,5 +67,6 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Bitbuc
     authType: rawAuthType,
     maxDiffBytes,
     enableWriteTools: rawEnableWriteTools === "true",
+    ignorePatterns,
   };
 }

@@ -9,6 +9,7 @@ function config(overrides: Partial<BitbucketConfig> = {}): BitbucketConfig {
     authType: "bearer",
     maxDiffBytes: 1_000_000,
     enableWriteTools: false,
+    ignorePatterns: [],
     ...overrides,
   };
 }
@@ -123,6 +124,37 @@ describe("BitbucketClient", () => {
     expect(result.rawDiff).toBe("ab");
     expect(result.truncated).toBe(true);
     expect(Buffer.byteLength(result.rawDiff, "utf8")).toBeLessThanOrEqual(4);
+  });
+
+  it("applies configured and per-call ignore patterns before truncation", async () => {
+    const rawDiff = [
+      "diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-old\n+new\n",
+      "diff --git a/src/view.snap b/src/view.snap\n--- a/src/view.snap\n+++ b/src/view.snap\n@@ -1 +1 @@\n-old\n+new\n",
+      "diff --git a/src/index.ts b/src/index.ts\n--- a/src/index.ts\n+++ b/src/index.ts\n@@ -1 +1 @@\n-old\n+new\n",
+    ].join("");
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response(rawDiff, { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ values: [
+        { new: { path: "package-lock.json" } },
+        { new: { path: "src/view.snap" } },
+        { new: { path: "src/index.ts" } },
+      ] }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ ignorePatterns: ["package-lock.json"] }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestDiff("team", "repo", 7, ["**/*.snap"]);
+
+    expect(result.rawDiff).toContain("src/index.ts");
+    expect(result.rawDiff).not.toContain("package-lock.json");
+    expect(result.rawDiff).not.toContain("src/view.snap");
+    expect(result.files).toEqual([{ new: { path: "src/index.ts" } }]);
+    expect(result.ignored).toEqual({
+      patterns: ["**/package-lock.json", "**/*.snap"],
+      files: ["package-lock.json", "src/view.snap"],
+      rawDiffFiltered: true,
+    });
   });
 
   it("creates a Cloud pull request comment with Cloud's request shape", async () => {

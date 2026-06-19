@@ -28,4 +28,18 @@ describe("loadConfig", () => {
       BITBUCKET_ENABLE_WRITE_TOOLS: "yes",
     })).toThrow("BITBUCKET_ENABLE_WRITE_TOOLS must be either 'true' or 'false'");
   });
+
+  it("parses comma-separated default ignore patterns", () => {
+    const config = loadConfig({
+      BITBUCKET_URL: "https://api.bitbucket.org",
+      BITBUCKET_TOKEN: "token",
+      BITBUCKET_IGNORE_PATTERNS: "dist/**, **/*.generated.ts, package-lock.json",
+    });
+
+    expect(config.ignorePatterns).toEqual([
+      "dist/**",
+      "**/*.generated.ts",
+      "**/package-lock.json",
+    ]);
+  });
 });

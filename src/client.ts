@@ -1,5 +1,10 @@
 import type { BitbucketConfig } from "./config.js";
 import { BitbucketHttpError } from "./errors.js";
+import {
+  filterRawDiff,
+  filterStructuredFiles,
+  normalizeIgnorePatterns,
+} from "./ignore.js";
 
 export type BitbucketProvider = "cloud" | "server";
 export type FetchFunction = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -10,6 +15,11 @@ export interface PullRequestDiff {
   rawDiff: string;
   files?: unknown[];
   truncated: boolean;
+  ignored?: {
+    patterns: string[];
+    files: string[];
+    rawDiffFiltered: boolean;
+  };
 }
 
 export type CommentLineType = "added" | "removed" | "context";
@@ -65,6 +75,7 @@ export class BitbucketClient {
   private readonly authType: BitbucketConfig["authType"];
   private readonly maxDiffBytes: number;
   private readonly enableWriteTools: boolean;
+  private readonly ignorePatterns: string[];
   private readonly fetchFunction: FetchFunction;
 
   constructor(config: BitbucketConfig, fetchFunction: FetchFunction = fetch) {
@@ -86,6 +97,7 @@ export class BitbucketClient {
     this.authType = config.authType;
     this.maxDiffBytes = config.maxDiffBytes;
     this.enableWriteTools = config.enableWriteTools;
+    this.ignorePatterns = config.ignorePatterns;
     this.fetchFunction = fetchFunction;
   }
 
@@ -97,19 +109,33 @@ export class BitbucketClient {
     workspace: string,
     repository: string,
     pullRequestId: number,
+    ignorePatterns: readonly string[] = [],
   ): Promise<PullRequestDiff> {
     const root = this.pullRequestPath(workspace, repository, pullRequestId);
     const rawDiff = await this.requestText(`${root}/diff`);
-    const truncatedDiff = truncateUtf8(rawDiff, this.maxDiffBytes);
+    const combinedPatterns = normalizeIgnorePatterns([...this.ignorePatterns, ...ignorePatterns]);
+    const filteredDiff = filterRawDiff(rawDiff, combinedPatterns);
+    const truncatedDiff = truncateUtf8(filteredDiff.rawDiff, this.maxDiffBytes);
     const filesPayload = await this.getPullRequestChangesOrDiffstat(workspace, repository, pullRequestId);
-    const files = this.extractFiles(filesPayload);
+    const filteredFiles = filterStructuredFiles(this.extractFiles(filesPayload), combinedPatterns);
+    const ignoredFiles = Array.from(new Set([
+      ...filteredDiff.ignoredPaths,
+      ...filteredFiles.ignoredPaths,
+    ])).sort();
 
     return {
       provider: this.provider,
       pull_request_id: pullRequestId,
       rawDiff: truncatedDiff.text,
-      ...(files === undefined ? {} : { files }),
+      ...(filteredFiles.files === undefined ? {} : { files: filteredFiles.files }),
       truncated: truncatedDiff.truncated,
+      ...(combinedPatterns.length === 0 ? {} : {
+        ignored: {
+          patterns: combinedPatterns,
+          files: ignoredFiles,
+          rawDiffFiltered: filteredDiff.filtered,
+        },
+      }),
     };
   }
 
