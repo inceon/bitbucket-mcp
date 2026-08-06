@@ -100,6 +100,10 @@ export const pullRequestDiffOutputSchema: Tool["outputSchema"] = {
     pull_request_id: { type: "integer" },
     rawDiff: { type: "string" },
     rawDiffBytes: { type: "integer", minimum: 0 },
+    rawDiffSource: {
+      type: "string",
+      enum: ["provider_raw", "server_structured"],
+    },
     files: { type: "array", items: {} },
     filesStatus: {
       type: "object",
@@ -118,7 +122,7 @@ export const pullRequestDiffOutputSchema: Tool["outputSchema"] = {
     truncated: { type: "boolean" },
     truncationReason: {
       type: "string",
-      enum: ["input_limit", "output_limit"],
+      enum: ["input_limit", "output_limit", "provider_limit"],
     },
     ignored: {
       type: "object",
@@ -136,6 +140,7 @@ export const pullRequestDiffOutputSchema: Tool["outputSchema"] = {
     "pull_request_id",
     "rawDiff",
     "rawDiffBytes",
+    "rawDiffSource",
     "filesStatus",
     "truncated",
   ],

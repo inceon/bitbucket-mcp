@@ -122,7 +122,7 @@ Returns pull request metadata, including its description, state, author, reviewe
 
 ### `get_pull_request_diff`
 
-Returns the raw diff and structured changed files when available.
+Returns a git-style review diff and structured changed files when available.
 
 ```json
 {
@@ -142,8 +142,8 @@ Returns the raw diff and structured changed files when available.
 
 Diff output is available both as backward-compatible JSON text and as MCP `structuredContent`, with an advertised output schema. It includes:
 
-- `provider`, `pull_request_id`, `rawDiff`, and `rawDiffBytes`.
-- `truncated` plus `truncationReason`: `input_limit` when the upstream read limit was reached, or `output_limit` when the filtered result exceeded `BITBUCKET_MAX_DIFF_BYTES`.
+- `provider`, `pull_request_id`, `rawDiff`, `rawDiffBytes`, and `rawDiffSource`. `rawDiffSource` is `provider_raw` for Cloud or `server_structured` for a locally normalized Server/Data Center response.
+- `truncated` plus `truncationReason`: `input_limit` when the upstream Cloud read limit was reached, `output_limit` when the filtered result exceeded `BITBUCKET_MAX_DIFF_BYTES`, or `provider_limit` when Server/Data Center marked its structured diff as truncated.
 - Optional `files` and required `filesStatus`. `filesStatus.complete` is false with reason `max_files`, `max_pages`, or `unsupported`; `returned` always reflects the filtered entries actually returned.
 - Optional `ignored` metadata when exclusions are active.
 
@@ -155,6 +155,7 @@ Complete result:
   "pull_request_id": 123,
   "rawDiff": "diff --git ...",
   "rawDiffBytes": 128,
+  "rawDiffSource": "provider_raw",
   "files": [],
   "filesStatus": { "available": true, "complete": true, "returned": 0 },
   "truncated": false
@@ -169,6 +170,7 @@ Bounded partial result:
   "pull_request_id": 123,
   "rawDiff": "diff --git ...",
   "rawDiffBytes": 1000000,
+  "rawDiffSource": "provider_raw",
   "files": [{ "status": "modified" }],
   "filesStatus": {
     "available": true,
@@ -185,9 +187,11 @@ Truncated `rawDiff` is a UTF-8-safe review prefix, not necessarily a complete li
 
 Structured file pages are followed until complete or until a configured files/pages bound is reached. An unavailable `diffstat` or `changes` endpoint is reported only after HTTP 404. Authorization, rate-limit, server, malformed-response, timeout, and transport failures fail the tool call rather than silently omitting metadata.
 
+Cloud `rawDiff` preserves the provider's raw response. Server/Data Center uses the structured `/diff` response and normalizes its files, hunks, segments, and lines into git-style review text; this avoids version-specific failures from the separate `.diff` export route. `rawDiffSource` makes that distinction explicit.
+
 `path` and `renames` are supported for Bitbucket Cloud. `context` maps to Cloud `context` and Server/Data Center `contextLines`. `ignore_whitespace` maps to Cloud `ignore_whitespace` and Server/Data Center `whitespace=ignore-all`. When absent, these controls do not alter provider defaults.
 
-Patterns use repository-relative paths and support `*`, `**`, and `?`. A pattern without `/`, such as `package-lock.json` or `*.png`, matches that filename anywhere. A trailing slash excludes a directory recursively. When exclusions are active, the response includes `ignored.patterns`, `ignored.files`, and `ignored.rawDiffFiltered`. A false `rawDiffFiltered` value means Bitbucket returned a non-git diff format that could not be filtered safely; the raw response is preserved instead of silently dropping content.
+Patterns use repository-relative paths and support `*`, `**`, and `?`. A pattern without `/`, such as `package-lock.json` or `*.png`, matches that filename anywhere. A trailing slash excludes a directory recursively. When exclusions are active, the response includes `ignored.patterns`, `ignored.files`, and `ignored.rawDiffFiltered`. A false `rawDiffFiltered` value means a Cloud provider returned a non-git diff format that could not be filtered safely; the response is preserved instead of silently dropping content.
 
 ### `add_pull_request_comment`
 
@@ -242,7 +246,7 @@ Cloud URLs are normalized to one `/2.0` API prefix and use:
 Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize to one `/rest/api/1.0` prefix, and use:
 
 - `/projects/{project}/repos/{repository}/pull-requests/{id}`
-- `/projects/{project}/repos/{repository}/pull-requests/{id}.diff` (raw git-style text)
+- `/projects/{project}/repos/{repository}/pull-requests/{id}/diff` (structured diff normalized to git-style review text)
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/changes`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`POST`, when enabled)
 

@@ -1,4 +1,5 @@
 import type { BitbucketConfig } from "./config.js";
+import { z } from "zod";
 import { BitbucketHttpError } from "./errors.js";
 import {
   filterRawDiff,
@@ -9,7 +10,8 @@ import {
 export type BitbucketProvider = "cloud" | "server";
 export type FetchFunction = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-export type DiffTruncationReason = "input_limit" | "output_limit";
+export type DiffTruncationReason = "input_limit" | "output_limit" | "provider_limit";
+export type DiffSource = "provider_raw" | "server_structured";
 export type DiffFilesLimitReason = "max_files" | "max_pages";
 
 export interface PullRequestDiffFilesStatus {
@@ -24,6 +26,7 @@ export interface PullRequestDiff {
   pull_request_id: number;
   rawDiff: string;
   rawDiffBytes: number;
+  rawDiffSource: DiffSource;
   files?: unknown[];
   filesStatus: PullRequestDiffFilesStatus;
   truncated: boolean;
@@ -111,6 +114,108 @@ function trimIncompleteUtf8(bytes: Uint8Array): Uint8Array {
   return bytes.length - leadIndex < expected ? bytes.subarray(0, leadIndex) : bytes;
 }
 
+const ServerDiffSegmentTypeSchema = z.enum(["CONTEXT", "ADDED", "REMOVED"]);
+const ServerDiffPathSchema = z.object({
+  toString: z.string().optional(),
+  components: z.array(z.string()).optional(),
+}).passthrough();
+const ServerDiffLineSchema = z.object({
+  line: z.string(),
+  truncated: z.boolean().optional(),
+}).passthrough();
+const ServerDiffSegmentSchema = z.object({
+  type: ServerDiffSegmentTypeSchema,
+  lines: z.array(ServerDiffLineSchema),
+  truncated: z.boolean().optional(),
+}).passthrough();
+const ServerDiffHunkSchema = z.object({
+  sourceLine: z.number().int(),
+  sourceSpan: z.number().int(),
+  destinationLine: z.number().int(),
+  destinationSpan: z.number().int(),
+  context: z.string().optional(),
+  segments: z.array(ServerDiffSegmentSchema),
+  truncated: z.boolean().optional(),
+}).passthrough();
+const ServerDiffEntrySchema = z.object({
+  source: ServerDiffPathSchema.nullish(),
+  destination: ServerDiffPathSchema.nullish(),
+  hunks: z.array(ServerDiffHunkSchema),
+  binary: z.boolean().optional(),
+  percentUnchanged: z.number().optional(),
+  truncated: z.boolean().optional(),
+}).passthrough();
+const ServerDiffResponseSchema = z.object({
+  diffs: z.array(ServerDiffEntrySchema),
+  truncated: z.boolean().optional(),
+}).passthrough();
+
+const PREFIX_BY_SEGMENT_TYPE: Record<z.infer<typeof ServerDiffSegmentTypeSchema>, string> = {
+  CONTEXT: " ",
+  ADDED: "+",
+  REMOVED: "-",
+};
+
+function normalizeServerDiff(payload: unknown): { text: string; truncated: boolean } {
+  const response = ServerDiffResponseSchema.parse(payload);
+  const output: string[] = [];
+  let truncated = response.truncated === true;
+
+  for (const diff of response.diffs) {
+    const sourcePath = extractServerPath(diff.source);
+    const destinationPath = extractServerPath(diff.destination);
+    if (sourcePath === undefined && destinationPath === undefined) {
+      throw new TypeError("Bitbucket Server diff entry must contain a source or destination path");
+    }
+    const oldPath = sourcePath ?? destinationPath as string;
+    const newPath = destinationPath ?? sourcePath as string;
+    output.push(`diff --git a/${oldPath} b/${newPath}\n`);
+    if (sourcePath !== undefined && destinationPath !== undefined && sourcePath !== destinationPath) {
+      if (diff.percentUnchanged !== undefined && diff.percentUnchanged >= 0) {
+        output.push(`similarity index ${diff.percentUnchanged}%\n`);
+      }
+      output.push(`rename from ${sourcePath}\n`, `rename to ${destinationPath}\n`);
+    }
+    output.push(
+      sourcePath === undefined ? "--- /dev/null\n" : `--- a/${sourcePath}\n`,
+      destinationPath === undefined ? "+++ /dev/null\n" : `+++ b/${destinationPath}\n`,
+    );
+    truncated ||= diff.truncated === true;
+
+    if (diff.binary === true) {
+      output.push(`Binary files a/${oldPath} and b/${newPath} differ\n`);
+      continue;
+    }
+    for (const hunk of diff.hunks) {
+      const context = hunk.context ? ` ${hunk.context}` : "";
+      output.push(
+        `@@ -${hunk.sourceLine},${hunk.sourceSpan} +${hunk.destinationLine},${hunk.destinationSpan} @@${context}\n`,
+      );
+      truncated ||= hunk.truncated === true;
+
+      for (const segment of hunk.segments) {
+        const prefix = PREFIX_BY_SEGMENT_TYPE[segment.type];
+        truncated ||= segment.truncated === true;
+        for (const line of segment.lines) {
+          output.push(`${prefix}${line.line}\n`);
+          truncated ||= line.truncated === true;
+        }
+      }
+    }
+  }
+
+  return { text: output.join(""), truncated };
+}
+
+function extractServerPath(
+  value: z.infer<typeof ServerDiffPathSchema> | null | undefined,
+): string | undefined {
+  if (value?.toString !== undefined) {
+    return value.toString;
+  }
+  return value?.components?.join("/");
+}
+
 export class BitbucketClient {
   readonly provider: BitbucketProvider;
   readonly baseUrl: string;
@@ -170,10 +275,7 @@ export class BitbucketClient {
       ? { ignorePatterns: options }
       : options as PullRequestDiffOptions;
     const root = this.pullRequestPath(workspace, repository, pullRequestId);
-    const rawDiffResponse = await this.requestTextLimited(
-      this.diffEndpoint(root, resolvedOptions),
-      this.maxDiffInputBytes,
-    );
+    const rawDiffResponse = await this.getDiffText(root, resolvedOptions);
     const combinedPatterns = normalizeIgnorePatterns([
       ...this.ignorePatterns,
       ...(resolvedOptions.ignorePatterns ?? []),
@@ -190,15 +292,16 @@ export class BitbucketClient {
       ...filteredDiff.ignoredPaths,
       ...filteredFiles.ignoredPaths,
     ])).sort();
-    const truncationReason: DiffTruncationReason | undefined = rawDiffResponse.truncated
-      ? "input_limit"
-      : truncatedDiff.truncated ? "output_limit" : undefined;
+    const truncationReason: DiffTruncationReason | undefined =
+      rawDiffResponse.truncationReason
+      ?? (truncatedDiff.truncated ? "output_limit" : undefined);
 
     return {
       provider: this.provider,
       pull_request_id: pullRequestId,
       rawDiff: truncatedDiff.text,
       rawDiffBytes: truncatedDiff.bytes,
+      rawDiffSource: rawDiffResponse.source,
       ...(filteredFiles.files === undefined ? {} : { files: filteredFiles.files }),
       filesStatus: {
         ...structuredFiles.status,
@@ -323,8 +426,37 @@ export class BitbucketClient {
       }
     }
     const query = parameters.toString();
-    const endpoint = this.provider === "cloud" ? `${root}/diff` : `${root}.diff`;
+    const endpoint = `${root}/diff`;
     return `${endpoint}${query === "" ? "" : `?${query}`}`;
+  }
+
+  private async getDiffText(
+    root: string,
+    options: PullRequestDiffOptions,
+  ): Promise<{
+    text: string;
+    source: DiffSource;
+    truncated: boolean;
+    truncationReason?: DiffTruncationReason;
+  }> {
+    const endpoint = this.diffEndpoint(root, options);
+    if (this.provider === "cloud") {
+      const response = await this.requestTextLimited(endpoint, this.maxDiffInputBytes);
+      return {
+        text: response.text,
+        source: "provider_raw",
+        truncated: response.truncated,
+        ...(response.truncated ? { truncationReason: "input_limit" as const } : {}),
+      };
+    }
+
+    const response = normalizeServerDiff(await this.requestJson(endpoint));
+    return {
+      text: response.text,
+      source: "server_structured",
+      truncated: response.truncated,
+      ...(response.truncated ? { truncationReason: "provider_limit" as const } : {}),
+    };
   }
 
   private async getPaginatedPullRequestFiles(

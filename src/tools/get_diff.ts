@@ -9,7 +9,7 @@ import {
 export const getPullRequestDiffTool: ToolHandler = {
   name: "get_pull_request_diff",
   description:
-    "Retrieves the raw diff and, when available, a structured list of changed files for a specific Bitbucket pull request, with optional file exclusions.",
+    "Retrieves a git-style review diff and, when available, a structured list of changed files for a specific Bitbucket pull request, with optional file exclusions.",
   inputSchema: pullRequestDiffInputSchema,
   outputSchema: pullRequestDiffOutputSchema,
   async handle(args, client) {

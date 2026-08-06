@@ -112,6 +112,7 @@ describe("pull request diff arguments", () => {
       pull_request_id: 7,
       rawDiff: "diff",
       rawDiffBytes: 4,
+      rawDiffSource: "provider_raw",
       files: [],
       filesStatus: { available: true, complete: true, returned: 0 },
       truncated: false,
