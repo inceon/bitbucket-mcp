@@ -12,13 +12,14 @@ Do **not** replace it with Rovo based solely on the supported-tools page. Rovo d
 
 Implemented in the repository after this review:
 
-- Paginated Cloud `diffstat` and Server/Data Center `changes`, bounded by files/pages configuration and reported through `filesStatus`.
+- Paginated Cloud `diffstat` and Server/Data Center `changes`, bounded by files/pages configuration, normalized to compact `{path,status,oldPath}` entries, and reported through `filesStatus`.
 - Strict partial-failure handling: only HTTP 404 becomes `unsupported`; other failures fail the tool call.
 - Bounded streamed Cloud raw-diff reads and validated Server/Data Center structured-diff normalization, request deadlines, UTF-8-safe output limits, byte counts, source metadata, and truncation reasons.
-- Typed review controls for path, context, whitespace, and Cloud rename detection.
+- Typed review controls for path on both providers, context, whitespace, and Cloud rename detection.
 - MCP `outputSchema` plus matching `structuredContent` and JSON text.
 - Runtime unknown-argument validation and pure-rename/binary/quoted-path filtering coverage.
 - Server/Data Center provider truncation is exposed as `provider_limit`; normalized text is identified by `rawDiffSource: "server_structured"`.
+- Context-oriented defaults cap `rawDiff` at 200 KB and support Server/Data Center path-scoped diff retrieval.
 
 The finding locations below describe the pre-implementation state. The Rovo adapter was intentionally not added: Atlassian's public page does not define a compatible wire contract, and no authorized live Rovo deployment was available for the required read-only schema/result verification.
 

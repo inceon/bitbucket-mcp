@@ -61,7 +61,7 @@ Grant the credential only the permissions needed for the tools you enable. Comme
 | `BITBUCKET_TOKEN` | Yes | - | API token, app password, or personal access token |
 | `BITBUCKET_AUTH_TYPE` | No | `bearer` | `bearer` or `basic` |
 | `BITBUCKET_USERNAME` | For basic auth | - | Username paired with the token for basic auth |
-| `BITBUCKET_MAX_DIFF_BYTES` | No | `1000000` | Maximum UTF-8 byte size returned in `rawDiff` |
+| `BITBUCKET_MAX_DIFF_BYTES` | No | `200000` | Maximum UTF-8 byte size returned in `rawDiff`; increase explicitly for unusually large-context clients |
 | `BITBUCKET_MAX_DIFF_INPUT_BYTES` | No | `10000000` | Maximum bytes read from an upstream raw diff before stopping |
 | `BITBUCKET_MAX_JSON_BYTES` | No | `10000000` | Maximum bytes read from any Bitbucket JSON response |
 | `BITBUCKET_MAX_DIFF_FILES` | No | `5000` | Maximum structured changed-file entries collected across pages |
@@ -144,7 +144,7 @@ Diff output is available both as backward-compatible JSON text and as MCP `struc
 
 - `provider`, `pull_request_id`, `rawDiff`, `rawDiffBytes`, and `rawDiffSource`. `rawDiffSource` is `provider_raw` for Cloud or `server_structured` for a locally normalized Server/Data Center response.
 - `truncated` plus `truncationReason`: `input_limit` when the upstream Cloud read limit was reached, `output_limit` when the filtered result exceeded `BITBUCKET_MAX_DIFF_BYTES`, or `provider_limit` when Server/Data Center marked its structured diff as truncated.
-- Optional `files` and required `filesStatus`. `filesStatus.complete` is false with reason `max_files`, `max_pages`, or `unsupported`; `returned` always reflects the filtered entries actually returned.
+- Optional compact `files` entries contain only `path`, normalized `status`, and `oldPath` for renames or copies. Required `filesStatus` reports completeness; `complete` is false with reason `max_files`, `max_pages`, or `unsupported`, and `returned` reflects the filtered entries actually returned.
 - Optional `ignored` metadata when exclusions are active.
 
 Complete result:
@@ -169,9 +169,9 @@ Bounded partial result:
   "provider": "cloud",
   "pull_request_id": 123,
   "rawDiff": "diff --git ...",
-  "rawDiffBytes": 1000000,
+  "rawDiffBytes": 200000,
   "rawDiffSource": "provider_raw",
-  "files": [{ "status": "modified" }],
+  "files": [{ "path": "src/service.ts", "status": "modified" }],
   "filesStatus": {
     "available": true,
     "complete": false,
@@ -185,11 +185,11 @@ Bounded partial result:
 
 Truncated `rawDiff` is a UTF-8-safe review prefix, not necessarily a complete line, hunk, or applicable patch.
 
-Structured file pages are followed until complete or until a configured files/pages bound is reached. An unavailable `diffstat` or `changes` endpoint is reported only after HTTP 404. Authorization, rate-limit, server, malformed-response, timeout, and transport failures fail the tool call rather than silently omitting metadata.
+Structured file pages are followed until complete or until a configured files/pages bound is reached, then normalized to compact review metadata rather than returning provider hashes, links, and duplicate path structures. An unavailable `diffstat` or `changes` endpoint is reported only after HTTP 404. Authorization, rate-limit, server, malformed-response, timeout, and transport failures fail the tool call rather than silently omitting metadata.
 
 Cloud `rawDiff` preserves the provider's raw response. Server/Data Center uses the structured `/diff` response and normalizes its files, hunks, segments, and lines into git-style review text; this avoids version-specific failures from the separate `.diff` export route. `rawDiffSource` makes that distinction explicit.
 
-`path` and `renames` are supported for Bitbucket Cloud. `context` maps to Cloud `context` and Server/Data Center `contextLines`. `ignore_whitespace` maps to Cloud `ignore_whitespace` and Server/Data Center `whitespace=ignore-all`. When absent, these controls do not alter provider defaults.
+`path` is supported for both providers and is the preferred way to review large pull requests file-by-file; returned `files` metadata is scoped to the same path. `renames` is Cloud-only. `context` maps to Cloud `context` and Server/Data Center `contextLines`. `ignore_whitespace` maps to Cloud `ignore_whitespace` and Server/Data Center `whitespace=ignore-all`. When absent, these controls do not alter provider defaults.
 
 Patterns use repository-relative paths and support `*`, `**`, and `?`. A pattern without `/`, such as `package-lock.json` or `*.png`, matches that filename anywhere. A trailing slash excludes a directory recursively. When exclusions are active, the response includes `ignored.patterns`, `ignored.files`, and `ignored.rawDiffFiltered`. A false `rawDiffFiltered` value means a Cloud provider returned a non-git diff format that could not be filtered safely; the response is preserved instead of silently dropping content.
 
@@ -247,6 +247,7 @@ Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize 
 
 - `/projects/{project}/repos/{repository}/pull-requests/{id}`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/diff` (structured diff normalized to git-style review text)
+- `/projects/{project}/repos/{repository}/pull-requests/{id}/diff/{path}` (path-scoped structured diff)
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/changes`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`POST`, when enabled)
 

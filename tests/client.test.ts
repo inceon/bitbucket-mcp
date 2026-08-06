@@ -39,6 +39,22 @@ function serverDiff(truncated = false): object {
   };
 }
 
+function cloudFile(path: string, status = "modified", oldPath?: string): object {
+  return {
+    status,
+    new: { path },
+    ...(oldPath === undefined ? {} : { old: { path: oldPath } }),
+  };
+}
+
+function serverFile(path: string, type = "MODIFY", oldPath?: string): object {
+  return {
+    type,
+    path: { toString: path },
+    ...(oldPath === undefined ? {} : { srcPath: { toString: oldPath } }),
+  };
+}
+
 describe("BitbucketClient", () => {
   it.each([
     ["https://api.bitbucket.org", "https://api.bitbucket.org/2.0"],
@@ -103,7 +119,7 @@ describe("BitbucketClient", () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response(JSON.stringify(serverDiff()), { status: 200 }))
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ values: [{ path: { toString: "a.txt" } }] }), { status: 200 }),
+        new Response(JSON.stringify({ values: [serverFile("a.txt")] }), { status: 200 }),
       );
     const client = new BitbucketClient(
       config({ url: "https://bitbucket.example.com/bitbucket" }),
@@ -125,14 +141,14 @@ describe("BitbucketClient", () => {
     expect(result.rawDiff).toBe(
       "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n",
     );
-    expect(result.files).toHaveLength(1);
+    expect(result.files).toEqual([{ path: "a.txt", status: "modified" }]);
   });
 
   it("filters normalized Server diffs and reports provider truncation", async () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response(JSON.stringify(serverDiff(true)), { status: 200 }))
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ values: [{ path: { toString: "a.txt" } }] }), { status: 200 }),
+        new Response(JSON.stringify({ values: [serverFile("a.txt")] }), { status: 200 }),
       );
     const client = new BitbucketClient(
       config({ url: "https://bitbucket.example.com" }),
@@ -158,7 +174,7 @@ describe("BitbucketClient", () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response("diff content", { status: 200 }))
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ values: [{ status: "modified" }] }), { status: 200 }),
+        new Response(JSON.stringify({ values: [cloudFile("src/a.ts")] }), { status: 200 }),
       );
     const client = new BitbucketClient(config(), fetchMock);
 
@@ -169,7 +185,24 @@ describe("BitbucketClient", () => {
       "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests/7/diffstat",
     ]);
     expect(result).toMatchObject({ provider: "cloud", pull_request_id: 7, truncated: false });
-    expect(result.files).toEqual([{ status: "modified" }]);
+    expect(result.files).toEqual([{ path: "src/a.ts", status: "modified" }]);
+  });
+
+  it("normalizes renamed files to compact metadata", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [cloudFile("src/new.ts", "renamed", "src/old.ts")],
+      }), { status: 200 }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    const result = await client.getPullRequestDiff("team", "repo", 7);
+
+    expect(result.files).toEqual([{
+      path: "src/new.ts",
+      status: "renamed",
+      oldPath: "src/old.ts",
+    }]);
   });
 
   it("truncates diffs without splitting a UTF-8 character", async () => {
@@ -194,9 +227,9 @@ describe("BitbucketClient", () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response(rawDiff, { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ values: [
-        { new: { path: "package-lock.json" } },
-        { new: { path: "src/view.snap" } },
-        { new: { path: "src/index.ts" } },
+        cloudFile("package-lock.json"),
+        cloudFile("src/view.snap"),
+        cloudFile("src/index.ts"),
       ] }), { status: 200 }));
     const client = new BitbucketClient(
       config({ ignorePatterns: ["package-lock.json"] }),
@@ -208,7 +241,7 @@ describe("BitbucketClient", () => {
     expect(result.rawDiff).toContain("src/index.ts");
     expect(result.rawDiff).not.toContain("package-lock.json");
     expect(result.rawDiff).not.toContain("src/view.snap");
-    expect(result.files).toEqual([{ new: { path: "src/index.ts" } }]);
+    expect(result.files).toEqual([{ path: "src/index.ts", status: "modified" }]);
     expect(result.ignored).toEqual({
       patterns: ["**/package-lock.json", "**/*.snap"],
       files: ["package-lock.json", "src/view.snap"],
@@ -221,7 +254,7 @@ describe("BitbucketClient", () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response("diff", { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        values: [{ new: { path: "src/one.ts" } }],
+        values: [cloudFile("src/one.ts")],
         next,
       }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -244,12 +277,12 @@ describe("BitbucketClient", () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response(JSON.stringify(serverDiff()), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        values: [{ path: { toString: "one.ts" } }],
+        values: [serverFile("one.ts")],
         isLastPage: false,
         nextPageStart: 25,
       }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        values: [{ path: { toString: "two.ts" } }],
+        values: [serverFile("two.ts")],
         isLastPage: true,
       }), { status: 200 }));
     const client = new BitbucketClient(
@@ -269,13 +302,13 @@ describe("BitbucketClient", () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response("diff", { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        values: [{ status: "one" }, { status: "two" }],
+        values: [cloudFile("one.ts", "one"), cloudFile("two.ts", "two")],
       }), { status: 200 }));
     const client = new BitbucketClient(config({ maxDiffFiles: 1 }), fetchMock);
 
     const result = await client.getPullRequestDiff("team", "repo", 7);
 
-    expect(result.files).toEqual([{ status: "one" }]);
+    expect(result.files).toEqual([{ path: "one.ts", status: "one" }]);
     expect(result.filesStatus).toEqual({
       available: true,
       complete: false,
@@ -289,7 +322,7 @@ describe("BitbucketClient", () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response("diff", { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        values: [{ status: "one" }],
+        values: [cloudFile("one.ts", "one")],
         next,
       }), { status: 200 }));
     const client = new BitbucketClient(config({ maxDiffPages: 1 }), fetchMock);
@@ -398,10 +431,14 @@ describe("BitbucketClient", () => {
     );
   });
 
-  it("maps supported Server review controls and rejects Cloud-only controls", async () => {
+  it("maps Server review controls and supports path-scoped diffs", async () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response(JSON.stringify(serverDiff()), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ values: [] }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ values: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(serverDiff()), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [serverFile("src/a file.ts"), serverFile("src/other.ts")],
+      }), { status: 200 }));
     const client = new BitbucketClient(
       config({ url: "https://bitbucket.example.com" }),
       fetchMock,
@@ -414,7 +451,19 @@ describe("BitbucketClient", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "https://bitbucket.example.com/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/diff?contextLines=4&whitespace=ignore-all",
     );
-    await expect(client.getPullRequestDiff("PROJ", "repo", 9, { path: "src/a.ts" }))
+    const scopedResult = await client.getPullRequestDiff(
+      "PROJ",
+      "repo",
+      9,
+      { path: "src/a file.ts" },
+    );
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(
+      "https://bitbucket.example.com/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/diff/src%2Fa%20file.ts",
+    );
+    expect(scopedResult.files).toEqual([
+      { path: "src/a file.ts", status: "modified" },
+    ]);
+    await expect(client.getPullRequestDiff("PROJ", "repo", 9, { renames: true }))
       .rejects.toThrow("supported only for Bitbucket Cloud");
   });
 

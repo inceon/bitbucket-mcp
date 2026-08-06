@@ -18,7 +18,7 @@ export interface BitbucketConfig {
   ignorePatterns: string[];
 }
 
-const DEFAULT_MAX_DIFF_BYTES = 1_000_000;
+const DEFAULT_MAX_DIFF_BYTES = 200_000;
 const DEFAULT_MAX_DIFF_INPUT_BYTES = 10_000_000;
 const DEFAULT_MAX_JSON_BYTES = 10_000_000;
 const DEFAULT_MAX_DIFF_FILES = 5_000;

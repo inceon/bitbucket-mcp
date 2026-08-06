@@ -21,13 +21,19 @@ export interface PullRequestDiffFilesStatus {
   reason?: "unsupported" | DiffFilesLimitReason;
 }
 
+export interface PullRequestChangedFile {
+  path: string;
+  status: string;
+  oldPath?: string;
+}
+
 export interface PullRequestDiff {
   provider: BitbucketProvider;
   pull_request_id: number;
   rawDiff: string;
   rawDiffBytes: number;
   rawDiffSource: DiffSource;
-  files?: unknown[];
+  files?: PullRequestChangedFile[];
   filesStatus: PullRequestDiffFilesStatus;
   truncated: boolean;
   truncationReason?: DiffTruncationReason;
@@ -150,6 +156,25 @@ const ServerDiffResponseSchema = z.object({
   truncated: z.boolean().optional(),
 }).passthrough();
 
+const CloudChangedFileSchema = z.object({
+  status: z.string(),
+  old: z.object({ path: z.string() }).nullish(),
+  new: z.object({ path: z.string() }).nullish(),
+}).passthrough();
+const ServerChangedFileSchema = z.object({
+  type: z.string(),
+  path: ServerDiffPathSchema,
+  srcPath: ServerDiffPathSchema.nullish(),
+}).passthrough();
+
+const SERVER_CHANGE_STATUS: Record<string, string> = {
+  ADD: "added",
+  COPY: "copied",
+  DELETE: "removed",
+  MODIFY: "modified",
+  MOVE: "renamed",
+};
+
 const PREFIX_BY_SEGMENT_TYPE: Record<z.infer<typeof ServerDiffSegmentTypeSchema>, string> = {
   CONTEXT: " ",
   ADDED: "+",
@@ -214,6 +239,41 @@ function extractServerPath(
     return value.toString;
   }
   return value?.components?.join("/");
+}
+
+function compactChangedFiles(
+  provider: BitbucketProvider,
+  files: readonly unknown[],
+): PullRequestChangedFile[] {
+  if (provider === "cloud") {
+    return files.map((value) => {
+      const file = CloudChangedFileSchema.parse(value);
+      const path = file.new?.path ?? file.old?.path;
+      if (path === undefined) {
+        throw new TypeError("Bitbucket Cloud changed file must contain an old or new path");
+      }
+      const oldPath = file.old?.path;
+      return {
+        path,
+        status: file.status.toLowerCase(),
+        ...(oldPath === undefined || oldPath === path ? {} : { oldPath }),
+      };
+    });
+  }
+
+  return files.map((value) => {
+    const file = ServerChangedFileSchema.parse(value);
+    const path = extractServerPath(file.path);
+    if (path === undefined) {
+      throw new TypeError("Bitbucket Server changed file must contain a path");
+    }
+    const oldPath = extractServerPath(file.srcPath);
+    return {
+      path,
+      status: SERVER_CHANGE_STATUS[file.type] ?? file.type.toLowerCase(),
+      ...(oldPath === undefined || oldPath === path ? {} : { oldPath }),
+    };
+  });
 }
 
 export class BitbucketClient {
@@ -288,6 +348,14 @@ export class BitbucketClient {
       pullRequestId,
     );
     const filteredFiles = filterStructuredFiles(structuredFiles.files, combinedPatterns);
+    const allCompactFiles = filteredFiles.files === undefined
+      ? undefined
+      : compactChangedFiles(this.provider, filteredFiles.files);
+    const compactFiles = resolvedOptions.path === undefined
+      ? allCompactFiles
+      : allCompactFiles?.filter((file) =>
+        file.path === resolvedOptions.path || file.oldPath === resolvedOptions.path
+      );
     const ignoredFiles = Array.from(new Set([
       ...filteredDiff.ignoredPaths,
       ...filteredFiles.ignoredPaths,
@@ -302,10 +370,10 @@ export class BitbucketClient {
       rawDiff: truncatedDiff.text,
       rawDiffBytes: truncatedDiff.bytes,
       rawDiffSource: rawDiffResponse.source,
-      ...(filteredFiles.files === undefined ? {} : { files: filteredFiles.files }),
+      ...(compactFiles === undefined ? {} : { files: compactFiles }),
       filesStatus: {
         ...structuredFiles.status,
-        returned: filteredFiles.files?.length ?? 0,
+        returned: compactFiles?.length ?? 0,
       },
       truncated: truncationReason !== undefined,
       ...(truncationReason === undefined ? {} : { truncationReason }),
@@ -415,8 +483,8 @@ export class BitbucketClient {
         parameters.set("renames", String(options.renames));
       }
     } else {
-      if (options.path !== undefined || options.renames !== undefined) {
-        throw new TypeError("path and renames diff options are supported only for Bitbucket Cloud");
+      if (options.renames !== undefined) {
+        throw new TypeError("renames diff option is supported only for Bitbucket Cloud");
       }
       if (options.context !== undefined) {
         parameters.set("contextLines", String(options.context));
@@ -426,7 +494,9 @@ export class BitbucketClient {
       }
     }
     const query = parameters.toString();
-    const endpoint = `${root}/diff`;
+    const endpoint = this.provider === "server" && options.path !== undefined
+      ? `${root}/diff/${encodeURIComponent(options.path)}`
+      : `${root}/diff`;
     return `${endpoint}${query === "" ? "" : `?${query}`}`;
   }
 

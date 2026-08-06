@@ -50,7 +50,7 @@ describe("loadConfig", () => {
     });
 
     expect(config).toMatchObject({
-      maxDiffBytes: 1_000_000,
+      maxDiffBytes: 200_000,
       maxDiffInputBytes: 10_000_000,
       maxJsonBytes: 10_000_000,
       maxDiffFiles: 5_000,

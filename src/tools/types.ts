@@ -72,7 +72,7 @@ export const pullRequestDiffInputSchema: Tool["inputSchema"] = {
       type: "string",
       minLength: 1,
       maxLength: 4_096,
-      description: "Limit the raw diff to one repository-relative path (Bitbucket Cloud only).",
+      description: "Limit the diff to one repository-relative path.",
     },
     context: {
       type: "integer",
@@ -104,7 +104,19 @@ export const pullRequestDiffOutputSchema: Tool["outputSchema"] = {
       type: "string",
       enum: ["provider_raw", "server_structured"],
     },
-    files: { type: "array", items: {} },
+    files: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          status: { type: "string" },
+          oldPath: { type: "string" },
+        },
+        required: ["path", "status"],
+        additionalProperties: false,
+      },
+    },
     filesStatus: {
       type: "object",
       properties: {
