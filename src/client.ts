@@ -9,17 +9,38 @@ import {
 export type BitbucketProvider = "cloud" | "server";
 export type FetchFunction = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+export type DiffTruncationReason = "input_limit" | "output_limit";
+export type DiffFilesLimitReason = "max_files" | "max_pages";
+
+export interface PullRequestDiffFilesStatus {
+  available: boolean;
+  complete: boolean;
+  returned: number;
+  reason?: "unsupported" | DiffFilesLimitReason;
+}
+
 export interface PullRequestDiff {
   provider: BitbucketProvider;
   pull_request_id: number;
   rawDiff: string;
+  rawDiffBytes: number;
   files?: unknown[];
+  filesStatus: PullRequestDiffFilesStatus;
   truncated: boolean;
+  truncationReason?: DiffTruncationReason;
   ignored?: {
     patterns: string[];
     files: string[];
     rawDiffFiltered: boolean;
   };
+}
+
+export interface PullRequestDiffOptions {
+  ignorePatterns?: readonly string[];
+  path?: string;
+  context?: number;
+  ignoreWhitespace?: boolean;
+  renames?: boolean;
 }
 
 export type CommentLineType = "added" | "removed" | "context";
@@ -47,23 +68,47 @@ function encodePathSegment(value: string): string {
   return encodeURIComponent(value);
 }
 
-function truncateUtf8(value: string, maxBytes: number): { text: string; truncated: boolean } {
-  const bytes = Buffer.from(value, "utf8");
-  if (bytes.byteLength <= maxBytes) {
-    return { text: value, truncated: false };
+function utf8Length(value: string): number {
+  let bytes = 0;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
   }
+  return bytes;
+}
 
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let end = maxBytes;
-  while (end > 0) {
-    try {
-      return { text: decoder.decode(bytes.subarray(0, end)), truncated: true };
-    } catch {
-      end -= 1;
+function truncateUtf8(value: string, maxBytes: number): {
+  text: string;
+  bytes: number;
+  truncated: boolean;
+} {
+  let bytes = 0;
+  let end = 0;
+  for (const character of value) {
+    const characterBytes = utf8Length(character);
+    if (bytes + characterBytes > maxBytes) {
+      return { text: value.slice(0, end), bytes, truncated: true };
     }
+    bytes += characterBytes;
+    end += character.length;
   }
+  return { text: value, bytes, truncated: false };
+}
 
-  return { text: "", truncated: true };
+function trimIncompleteUtf8(bytes: Uint8Array): Uint8Array {
+  if (bytes.length === 0) {
+    return bytes;
+  }
+  let leadIndex = bytes.length - 1;
+  while (leadIndex >= 0 && ((bytes[leadIndex] ?? 0) & 0xc0) === 0x80) {
+    leadIndex -= 1;
+  }
+  if (leadIndex < 0) {
+    return bytes.subarray(0, 0);
+  }
+  const lead = bytes[leadIndex] ?? 0;
+  const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 1;
+  return bytes.length - leadIndex < expected ? bytes.subarray(0, leadIndex) : bytes;
 }
 
 export class BitbucketClient {
@@ -74,6 +119,11 @@ export class BitbucketClient {
   private readonly username?: string;
   private readonly authType: BitbucketConfig["authType"];
   private readonly maxDiffBytes: number;
+  private readonly maxDiffInputBytes: number;
+  private readonly maxJsonBytes: number;
+  private readonly maxDiffFiles: number;
+  private readonly maxDiffPages: number;
+  private readonly requestTimeoutMs: number;
   private readonly enableWriteTools: boolean;
   private readonly ignorePatterns: string[];
   private readonly fetchFunction: FetchFunction;
@@ -96,6 +146,11 @@ export class BitbucketClient {
     this.username = config.username;
     this.authType = config.authType;
     this.maxDiffBytes = config.maxDiffBytes;
+    this.maxDiffInputBytes = config.maxDiffInputBytes ?? Math.max(config.maxDiffBytes, 10_000_000);
+    this.maxJsonBytes = config.maxJsonBytes ?? 10_000_000;
+    this.maxDiffFiles = config.maxDiffFiles ?? 5_000;
+    this.maxDiffPages = config.maxDiffPages ?? 100;
+    this.requestTimeoutMs = config.requestTimeoutMs ?? 30_000;
     this.enableWriteTools = config.enableWriteTools;
     this.ignorePatterns = config.ignorePatterns;
     this.fetchFunction = fetchFunction;
@@ -109,26 +164,48 @@ export class BitbucketClient {
     workspace: string,
     repository: string,
     pullRequestId: number,
-    ignorePatterns: readonly string[] = [],
+    options: readonly string[] | PullRequestDiffOptions = {},
   ): Promise<PullRequestDiff> {
+    const resolvedOptions: PullRequestDiffOptions = Array.isArray(options)
+      ? { ignorePatterns: options }
+      : options as PullRequestDiffOptions;
     const root = this.pullRequestPath(workspace, repository, pullRequestId);
-    const rawDiff = await this.requestText(`${root}/diff`);
-    const combinedPatterns = normalizeIgnorePatterns([...this.ignorePatterns, ...ignorePatterns]);
-    const filteredDiff = filterRawDiff(rawDiff, combinedPatterns);
+    const rawDiffResponse = await this.requestTextLimited(
+      this.diffEndpoint(root, resolvedOptions),
+      this.maxDiffInputBytes,
+    );
+    const combinedPatterns = normalizeIgnorePatterns([
+      ...this.ignorePatterns,
+      ...(resolvedOptions.ignorePatterns ?? []),
+    ]);
+    const filteredDiff = filterRawDiff(rawDiffResponse.text, combinedPatterns);
     const truncatedDiff = truncateUtf8(filteredDiff.rawDiff, this.maxDiffBytes);
-    const filesPayload = await this.getPullRequestChangesOrDiffstat(workspace, repository, pullRequestId);
-    const filteredFiles = filterStructuredFiles(this.extractFiles(filesPayload), combinedPatterns);
+    const structuredFiles = await this.getPaginatedPullRequestFiles(
+      workspace,
+      repository,
+      pullRequestId,
+    );
+    const filteredFiles = filterStructuredFiles(structuredFiles.files, combinedPatterns);
     const ignoredFiles = Array.from(new Set([
       ...filteredDiff.ignoredPaths,
       ...filteredFiles.ignoredPaths,
     ])).sort();
+    const truncationReason: DiffTruncationReason | undefined = rawDiffResponse.truncated
+      ? "input_limit"
+      : truncatedDiff.truncated ? "output_limit" : undefined;
 
     return {
       provider: this.provider,
       pull_request_id: pullRequestId,
       rawDiff: truncatedDiff.text,
+      rawDiffBytes: truncatedDiff.bytes,
       ...(filteredFiles.files === undefined ? {} : { files: filteredFiles.files }),
-      truncated: truncatedDiff.truncated,
+      filesStatus: {
+        ...structuredFiles.status,
+        returned: filteredFiles.files?.length ?? 0,
+      },
+      truncated: truncationReason !== undefined,
+      ...(truncationReason === undefined ? {} : { truncationReason }),
       ...(combinedPatterns.length === 0 ? {} : {
         ignored: {
           patterns: combinedPatterns,
@@ -150,7 +227,7 @@ export class BitbucketClient {
     try {
       return await this.requestJson(endpoint);
     } catch (error) {
-      if (error instanceof BitbucketHttpError) {
+      if (error instanceof BitbucketHttpError && error.status === 404) {
         return undefined;
       }
       throw error;
@@ -219,12 +296,109 @@ export class BitbucketClient {
     return `/projects/${encodedWorkspace}/repos/${encodedRepository}/pull-requests/${pullRequestId}`;
   }
 
-  private extractFiles(payload: unknown): unknown[] | undefined {
-    if (typeof payload !== "object" || payload === null) {
-      return undefined;
+  private diffEndpoint(root: string, options: PullRequestDiffOptions): string {
+    const parameters = new URLSearchParams();
+    if (this.provider === "cloud") {
+      if (options.path !== undefined) {
+        parameters.set("path", options.path);
+      }
+      if (options.context !== undefined) {
+        parameters.set("context", String(options.context));
+      }
+      if (options.ignoreWhitespace !== undefined) {
+        parameters.set("ignore_whitespace", String(options.ignoreWhitespace));
+      }
+      if (options.renames !== undefined) {
+        parameters.set("renames", String(options.renames));
+      }
+    } else {
+      if (options.path !== undefined || options.renames !== undefined) {
+        throw new TypeError("path and renames diff options are supported only for Bitbucket Cloud");
+      }
+      if (options.context !== undefined) {
+        parameters.set("contextLines", String(options.context));
+      }
+      if (options.ignoreWhitespace) {
+        parameters.set("whitespace", "ignore-all");
+      }
     }
-    const values = (payload as { values?: unknown }).values;
-    return Array.isArray(values) ? values : undefined;
+    const query = parameters.toString();
+    return `${root}/diff${query === "" ? "" : `?${query}`}`;
+  }
+
+  private async getPaginatedPullRequestFiles(
+    workspace: string,
+    repository: string,
+    pullRequestId: number,
+  ): Promise<{ files?: unknown[]; status: PullRequestDiffFilesStatus }> {
+    const root = this.pullRequestPath(workspace, repository, pullRequestId);
+    const firstEndpoint = `${root}/${this.provider === "cloud" ? "diffstat" : "changes"}`;
+    let payload = await this.getPullRequestChangesOrDiffstat(workspace, repository, pullRequestId);
+    if (payload === undefined) {
+      return {
+        status: { available: false, complete: false, returned: 0, reason: "unsupported" },
+      };
+    }
+
+    const files: unknown[] = [];
+    const seenContinuations = new Set<string>();
+    let pages = 0;
+    while (true) {
+      pages += 1;
+      if (typeof payload !== "object" || payload === null) {
+        throw new TypeError("Bitbucket changed-file response must be an object");
+      }
+      const record = payload as Record<string, unknown>;
+      if (!Array.isArray(record.values)) {
+        throw new TypeError("Bitbucket changed-file response must contain a values array");
+      }
+
+      const remaining = this.maxDiffFiles - files.length;
+      files.push(...record.values.slice(0, remaining));
+      if (record.values.length > remaining) {
+        return {
+          files,
+          status: { available: true, complete: false, returned: files.length, reason: "max_files" },
+        };
+      }
+
+      let continuation: string | undefined;
+      if (this.provider === "cloud") {
+        if (record.next !== undefined && typeof record.next !== "string") {
+          throw new TypeError("Bitbucket Cloud diffstat next link must be a string");
+        }
+        continuation = record.next as string | undefined;
+      } else if (record.isLastPage === false) {
+        if (!Number.isSafeInteger(record.nextPageStart) || (record.nextPageStart as number) < 0) {
+          throw new TypeError("Bitbucket Server changes response is missing nextPageStart");
+        }
+        continuation = `${firstEndpoint}?start=${record.nextPageStart as number}`;
+      }
+
+      if (continuation === undefined) {
+        return {
+          files,
+          status: { available: true, complete: true, returned: files.length },
+        };
+      }
+      if (files.length >= this.maxDiffFiles) {
+        return {
+          files,
+          status: { available: true, complete: false, returned: files.length, reason: "max_files" },
+        };
+      }
+      if (pages >= this.maxDiffPages) {
+        return {
+          files,
+          status: { available: true, complete: false, returned: files.length, reason: "max_pages" },
+        };
+      }
+      if (seenContinuations.has(continuation)) {
+        throw new TypeError("Bitbucket changed-file pagination returned a repeated continuation");
+      }
+      seenContinuations.add(continuation);
+      payload = await this.requestJson(continuation);
+    }
   }
 
   private authorizationHeader(): string {
@@ -236,35 +410,136 @@ export class BitbucketClient {
 
   private async requestJson(endpoint: string, init: RequestInit = {}): Promise<unknown> {
     const response = await this.request(endpoint, "application/json", init);
-    return response.json() as Promise<unknown>;
+    try {
+      const responseBody = await this.readResponseText(response, this.maxJsonBytes);
+      if (responseBody.truncated) {
+        throw new Error(`Bitbucket JSON response exceeded ${this.maxJsonBytes} bytes for ${endpoint}`);
+      }
+      return JSON.parse(responseBody.text) as unknown;
+    } catch (error) {
+      if (error instanceof DOMException && ["AbortError", "TimeoutError"].includes(error.name)) {
+        throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+      }
+      throw error;
+    }
   }
 
-  private async requestText(endpoint: string): Promise<string> {
+  private async requestTextLimited(
+    endpoint: string,
+    maxBytes: number,
+  ): Promise<{ text: string; bytes: number; truncated: boolean }> {
     const response = await this.request(endpoint, "text/plain, application/json;q=0.9");
-    return response.text();
+    try {
+      return await this.readResponseText(response, maxBytes);
+    } catch (error) {
+      if (error instanceof DOMException && ["AbortError", "TimeoutError"].includes(error.name)) {
+        throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+      }
+      throw error;
+    }
+  }
+
+  private async readResponseText(
+    response: Response,
+    maxBytes: number,
+  ): Promise<{ text: string; bytes: number; truncated: boolean }> {
+    if (response.body === null) {
+      return { text: "", bytes: 0, truncated: false };
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    let truncated = false;
+    while (true) {
+      const result = await reader.read();
+      if (result.done) {
+        break;
+      }
+      const remaining = maxBytes - bytes;
+      if (remaining <= 0) {
+        truncated = true;
+        await reader.cancel();
+        break;
+      }
+      const chunk = result.value.byteLength > remaining
+        ? result.value.slice(0, remaining)
+        : result.value;
+      chunks.push(chunk);
+      bytes += chunk.byteLength;
+      if (chunk.byteLength < result.value.byteLength) {
+        truncated = true;
+        await reader.cancel();
+        break;
+      }
+    }
+
+    const combined = new Uint8Array(bytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const completeBytes = trimIncompleteUtf8(combined);
+    return {
+      text: new TextDecoder().decode(completeBytes),
+      bytes: completeBytes.byteLength,
+      truncated,
+    };
   }
 
   private async request(endpoint: string, accept: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set("Accept", accept);
     headers.set("Authorization", this.authorizationHeader());
+    const timeoutSignal = AbortSignal.timeout(this.requestTimeoutMs);
+    const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+    const requestUrl = this.resolveRequestUrl(endpoint);
 
-    const response = await this.fetchFunction(`${this.baseUrl}${endpoint}`, {
-      ...init,
-      method: init.method ?? "GET",
-      headers,
-    });
+    let response: Response;
+    try {
+      response = await this.fetchFunction(requestUrl, {
+        ...init,
+        method: init.method ?? "GET",
+        headers,
+        signal,
+      });
+    } catch (error) {
+      if (timeoutSignal.aborted) {
+        throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+      }
+      throw error;
+    }
 
     if (!response.ok) {
-      const responseBody = await response.text();
+      let responseBody: { text: string; bytes: number; truncated: boolean };
+      try {
+        responseBody = await this.readResponseText(response, 4_096);
+      } catch (error) {
+        if (error instanceof DOMException && ["AbortError", "TimeoutError"].includes(error.name)) {
+          throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+        }
+        throw error;
+      }
       throw new BitbucketHttpError(
         response.status,
         endpoint,
-        this.redact(responseBody).replace(/\s+/g, " ").trim().slice(0, 500),
+        this.redact(responseBody.text).replace(/\s+/g, " ").trim().slice(0, 500),
       );
     }
 
     return response;
+  }
+
+  private resolveRequestUrl(endpoint: string): string {
+    if (!URL.canParse(endpoint)) {
+      return `${this.baseUrl}${endpoint}`;
+    }
+    const target = new URL(endpoint);
+    const base = new URL(this.baseUrl);
+    if (target.origin !== base.origin || !target.pathname.startsWith(`${base.pathname}/`)) {
+      throw new TypeError("Bitbucket pagination link points outside the configured API");
+    }
+    return target.toString();
   }
 
   private redact(value: string): string {

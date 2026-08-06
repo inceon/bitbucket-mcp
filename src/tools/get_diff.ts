@@ -1,8 +1,9 @@
 import type { ToolHandler } from "./types.js";
 import {
-  jsonTextResult,
   parsePullRequestDiffArgs,
   pullRequestDiffInputSchema,
+  pullRequestDiffOutputSchema,
+  structuredJsonResult,
 } from "./types.js";
 
 export const getPullRequestDiffTool: ToolHandler = {
@@ -10,14 +11,23 @@ export const getPullRequestDiffTool: ToolHandler = {
   description:
     "Retrieves the raw diff and, when available, a structured list of changed files for a specific Bitbucket pull request, with optional file exclusions.",
   inputSchema: pullRequestDiffInputSchema,
+  outputSchema: pullRequestDiffOutputSchema,
   async handle(args, client) {
     const input = parsePullRequestDiffArgs(args);
     const diff = await client.getPullRequestDiff(
       input.workspace,
       input.repository,
       input.pull_request_id,
-      input.ignore_patterns,
+      {
+        ignorePatterns: input.ignore_patterns,
+        ...(input.path === undefined ? {} : { path: input.path }),
+        ...(input.context === undefined ? {} : { context: input.context }),
+        ...(input.ignore_whitespace === undefined
+          ? {}
+          : { ignoreWhitespace: input.ignore_whitespace }),
+        ...(input.renames === undefined ? {} : { renames: input.renames }),
+      },
     );
-    return jsonTextResult(diff);
+    return structuredJsonResult(diff);
   },
 };

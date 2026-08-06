@@ -18,10 +18,11 @@ export function createServer(client: BitbucketClient): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: Array.from(toolRegistry.values(), ({ name, description, inputSchema }) => ({
+    tools: Array.from(toolRegistry.values(), ({ name, description, inputSchema, outputSchema }) => ({
       name,
       description,
       inputSchema,
+      ...(outputSchema === undefined ? {} : { outputSchema }),
     })),
   }));
 

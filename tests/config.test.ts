@@ -42,4 +42,29 @@ describe("loadConfig", () => {
       "**/package-lock.json",
     ]);
   });
+
+  it("loads bounded diff retrieval defaults", () => {
+    const config = loadConfig({
+      BITBUCKET_URL: "https://api.bitbucket.org",
+      BITBUCKET_TOKEN: "token",
+    });
+
+    expect(config).toMatchObject({
+      maxDiffBytes: 1_000_000,
+      maxDiffInputBytes: 10_000_000,
+      maxJsonBytes: 10_000_000,
+      maxDiffFiles: 5_000,
+      maxDiffPages: 100,
+      requestTimeoutMs: 30_000,
+    });
+  });
+
+  it("rejects an input byte limit smaller than the output limit", () => {
+    expect(() => loadConfig({
+      BITBUCKET_URL: "https://api.bitbucket.org",
+      BITBUCKET_TOKEN: "token",
+      BITBUCKET_MAX_DIFF_BYTES: "100",
+      BITBUCKET_MAX_DIFF_INPUT_BYTES: "99",
+    })).toThrow("BITBUCKET_MAX_DIFF_INPUT_BYTES must be greater than or equal");
+  });
 });

@@ -8,6 +8,11 @@ function config(overrides: Partial<BitbucketConfig> = {}): BitbucketConfig {
     token: "secret-token",
     authType: "bearer",
     maxDiffBytes: 1_000_000,
+    maxDiffInputBytes: 10_000_000,
+    maxJsonBytes: 10_000_000,
+    maxDiffFiles: 5_000,
+    maxDiffPages: 100,
+    requestTimeoutMs: 30_000,
     enableWriteTools: false,
     ignorePatterns: [],
     ...overrides,
@@ -155,6 +160,220 @@ describe("BitbucketClient", () => {
       files: ["package-lock.json", "src/view.snap"],
       rawDiffFiltered: true,
     });
+  });
+
+  it("follows Cloud diffstat next links and reports complete files", async () => {
+    const next = "https://api.bitbucket.org/2.0/repositories/team/repo/diffstat/revisions?page=2";
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ new: { path: "src/one.ts" } }],
+        next,
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [],
+      }), { status: 200 }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    const result = await client.getPullRequestDiff("team", "repo", 7);
+
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(next);
+    expect(result.files).toHaveLength(1);
+    expect(result.filesStatus).toEqual({
+      available: true,
+      complete: true,
+      returned: 1,
+    });
+  });
+
+  it("follows Server changes cursors", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ path: { toString: "one.ts" } }],
+        isLastPage: false,
+        nextPageStart: 25,
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ path: { toString: "two.ts" } }],
+        isLastPage: true,
+      }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com/bitbucket" }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestDiff("PROJ", "repo", 9);
+
+    expect(fetchMock.mock.calls[2]?.[0]).toBe(
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/changes?start=25",
+    );
+    expect(result.filesStatus).toMatchObject({ complete: true, returned: 2 });
+  });
+
+  it("marks structured files incomplete at the configured file limit", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ status: "one" }, { status: "two" }],
+      }), { status: 200 }));
+    const client = new BitbucketClient(config({ maxDiffFiles: 1 }), fetchMock);
+
+    const result = await client.getPullRequestDiff("team", "repo", 7);
+
+    expect(result.files).toEqual([{ status: "one" }]);
+    expect(result.filesStatus).toEqual({
+      available: true,
+      complete: false,
+      returned: 1,
+      reason: "max_files",
+    });
+  });
+
+  it("marks structured files incomplete at the configured page limit", async () => {
+    const next = "https://api.bitbucket.org/2.0/repositories/team/repo/diffstat/revisions?page=2";
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ status: "one" }],
+        next,
+      }), { status: 200 }));
+    const client = new BitbucketClient(config({ maxDiffPages: 1 }), fetchMock);
+
+    const result = await client.getPullRequestDiff("team", "repo", 7);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.filesStatus).toEqual({
+      available: true,
+      complete: false,
+      returned: 1,
+      reason: "max_pages",
+    });
+  });
+
+  it("reports an unavailable changed-file endpoint only for HTTP 404", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response("not found", { status: 404 }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    const result = await client.getPullRequestDiff("team", "repo", 7);
+
+    expect(result.files).toBeUndefined();
+    expect(result.filesStatus).toEqual({
+      available: false,
+      complete: false,
+      returned: 0,
+      reason: "unsupported",
+    });
+  });
+
+  it.each([403, 429, 500])("propagates changed-file HTTP %s failures", async (status) => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response("failed", { status }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    await expect(client.getPullRequestDiff("team", "repo", 7))
+      .rejects.toThrow(`HTTP ${status}`);
+  });
+
+  it("propagates malformed changed-file JSON", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response("{", { status: 200 }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    await expect(client.getPullRequestDiff("team", "repo", 7)).rejects.toBeInstanceOf(SyntaxError);
+  });
+
+  it("bounds changed-file JSON responses", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ values: [] }), { status: 200 }));
+    const client = new BitbucketClient(config({ maxJsonBytes: 5 }), fetchMock);
+
+    await expect(client.getPullRequestDiff("team", "repo", 7))
+      .rejects.toThrow("JSON response exceeded 5 bytes");
+  });
+
+  it("propagates changed-file transport failures", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockRejectedValueOnce(new Error("connection reset"));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    await expect(client.getPullRequestDiff("team", "repo", 7))
+      .rejects.toThrow("connection reset");
+  });
+
+  it("bounds streamed input without splitting UTF-8", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("ab€z", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ values: [] }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ maxDiffBytes: 4, maxDiffInputBytes: 4 }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestDiff("team", "repo", 7);
+
+    expect(result).toMatchObject({
+      rawDiff: "ab",
+      rawDiffBytes: 2,
+      truncated: true,
+      truncationReason: "input_limit",
+    });
+  });
+
+  it("maps Cloud review controls to documented query parameters", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ values: [] }), { status: 200 }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    await client.getPullRequestDiff("team", "repo", 7, {
+      path: "src/a file.ts",
+      context: 8,
+      ignoreWhitespace: true,
+      renames: false,
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests/7/diff?path=src%2Fa+file.ts&context=8&ignore_whitespace=true&renames=false",
+    );
+  });
+
+  it("maps supported Server review controls and rejects Cloud-only controls", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response("diff", { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ values: [] }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com" }),
+      fetchMock,
+    );
+
+    await client.getPullRequestDiff("PROJ", "repo", 9, {
+      context: 4,
+      ignoreWhitespace: true,
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://bitbucket.example.com/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/diff?contextLines=4&whitespace=ignore-all",
+    );
+    await expect(client.getPullRequestDiff("PROJ", "repo", 9, { path: "src/a.ts" }))
+      .rejects.toThrow("supported only for Bitbucket Cloud");
+  });
+
+  it("times out requests with a clear endpoint error", async () => {
+    const fetchMock = vi.fn<FetchFunction>((_input, init) => {
+      const { promise, reject } = Promise.withResolvers<Response>();
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      return promise;
+    });
+    const client = new BitbucketClient(config({ requestTimeoutMs: 5 }), fetchMock);
+
+    await expect(client.getPullRequestDiff("team", "repo", 7))
+      .rejects.toThrow("timed out after 5ms");
   });
 
   it("creates a Cloud pull request comment with Cloud's request shape", async () => {

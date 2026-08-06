@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { BitbucketClient, PullRequestDiff } from "../src/client.js";
+import { getPullRequestDiffTool } from "../src/tools/get_diff.js";
 import { toolRegistry } from "../src/tools/index.js";
 import {
   parsePullRequestCommentArgs,
@@ -77,5 +79,55 @@ describe("pull request diff arguments", () => {
       pull_request_id: 7,
       ignore_patterns: "dist/**",
     })).toThrow("ignore_patterns must be an array of glob strings");
+  });
+
+  it("validates review controls and rejects unknown properties", () => {
+    expect(parsePullRequestDiffArgs({
+      workspace: " team ",
+      repository: " repo ",
+      pull_request_id: 7,
+      path: "src/index.ts",
+      context: 5,
+      ignore_whitespace: true,
+      renames: false,
+    })).toMatchObject({
+      workspace: "team",
+      repository: "repo",
+      path: "src/index.ts",
+      context: 5,
+      ignore_whitespace: true,
+      renames: false,
+    });
+    expect(() => parsePullRequestDiffArgs({
+      workspace: "team",
+      repository: "repo",
+      pull_request_id: 7,
+      ignore_whitespaces: true,
+    })).toThrow("Unknown tool argument: ignore_whitespaces");
+  });
+
+  it("returns matching text and structured MCP output", async () => {
+    const diff: PullRequestDiff = {
+      provider: "cloud",
+      pull_request_id: 7,
+      rawDiff: "diff",
+      rawDiffBytes: 4,
+      files: [],
+      filesStatus: { available: true, complete: true, returned: 0 },
+      truncated: false,
+    };
+    const getPullRequestDiff = vi.fn().mockResolvedValue(diff);
+    const client = { getPullRequestDiff } as unknown as BitbucketClient;
+
+    const result = await getPullRequestDiffTool.handle({
+      workspace: "team",
+      repository: "repo",
+      pull_request_id: 7,
+    }, client);
+
+    expect(getPullRequestDiffTool.outputSchema).toBeDefined();
+    expect(result.structuredContent).toEqual(diff);
+    expect(JSON.parse(result.content[0]?.type === "text" ? result.content[0].text : ""))
+      .toEqual(diff);
   });
 });

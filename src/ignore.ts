@@ -149,8 +149,12 @@ function extractDiffPaths(section: string): string[] {
 
   const firstLine = section.slice(0, section.indexOf("\n") === -1 ? section.length : section.indexOf("\n"));
   const tokens = firstLine.match(/"(?:\\.|[^"])*"|\S+/g);
-  const candidate = tokens?.at(-1);
-  return candidate ? [stripDiffPrefix(parseDiffHeaderPath(candidate))] : [];
+  if (!tokens || tokens.length < 4 || tokens[0] !== "diff" || tokens[1] !== "--git") {
+    return [];
+  }
+  return Array.from(new Set(
+    tokens.slice(2, 4).map((path) => stripDiffPrefix(parseDiffHeaderPath(path))),
+  ));
 }
 
 function parseDiffHeaderPath(value: string): string {

@@ -59,8 +59,51 @@ describe("ignore patterns", () => {
     expect(result.ignoredPaths).toEqual(["generated/old.ts"]);
   });
 
+  it.each([
+    ["generated/**", "generated/old.ts"],
+    ["src/**", "src/new.ts"],
+  ])("filters a pure rename when %s matches one header path", (pattern, expectedPath) => {
+    const diff = [
+      "diff --git a/generated/old.ts b/src/new.ts\n",
+      "similarity index 100%\n",
+      "rename from generated/old.ts\n",
+      "rename to src/new.ts\n",
+    ].join("");
+
+    const result = filterRawDiff(diff, normalizeIgnorePatterns([pattern]));
+
+    expect(result.rawDiff).toBe("");
+    expect(result.ignoredPaths).toEqual([expectedPath]);
+  });
+
+  it("parses both quoted paths in a pure rename header", () => {
+    const diff = [
+      "diff --git \"a/generated/old file.ts\" \"b/src/new file.ts\"\n",
+      "similarity index 100%\n",
+      "rename from generated/old file.ts\n",
+      "rename to src/new file.ts\n",
+    ].join("");
+
+    const result = filterRawDiff(diff, normalizeIgnorePatterns(["generated/**"]));
+
+    expect(result.rawDiff).toBe("");
+    expect(result.ignoredPaths).toEqual(["generated/old file.ts"]);
+  });
+
+  it("filters a binary diff using both git header paths", () => {
+    const diff = [
+      "diff --git a/assets/old.png b/assets/new.png\n",
+      "Binary files a/assets/old.png and b/assets/new.png differ\n",
+    ].join("");
+
+    const result = filterRawDiff(diff, normalizeIgnorePatterns(["assets/old.png"]));
+
+    expect(result.rawDiff).toBe("");
+    expect(result.ignoredPaths).toEqual(["assets/old.png"]);
+  });
+
   it("filters Cloud and Server structured file shapes", () => {
-    const files = [
+    const files: unknown[] = [
       { new: { path: "dist/app.js" }, old: null },
       { path: { toString: "src/index.ts" } },
       { path: { components: ["vendor", "library.js"] } },

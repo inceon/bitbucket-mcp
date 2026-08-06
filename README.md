@@ -62,6 +62,11 @@ Grant the credential only the permissions needed for the tools you enable. Comme
 | `BITBUCKET_AUTH_TYPE` | No | `bearer` | `bearer` or `basic` |
 | `BITBUCKET_USERNAME` | For basic auth | - | Username paired with the token for basic auth |
 | `BITBUCKET_MAX_DIFF_BYTES` | No | `1000000` | Maximum UTF-8 byte size returned in `rawDiff` |
+| `BITBUCKET_MAX_DIFF_INPUT_BYTES` | No | `10000000` | Maximum bytes read from an upstream raw diff before stopping |
+| `BITBUCKET_MAX_JSON_BYTES` | No | `10000000` | Maximum bytes read from any Bitbucket JSON response |
+| `BITBUCKET_MAX_DIFF_FILES` | No | `5000` | Maximum structured changed-file entries collected across pages |
+| `BITBUCKET_MAX_DIFF_PAGES` | No | `100` | Maximum structured changed-file pages followed |
+| `BITBUCKET_REQUEST_TIMEOUT_MS` | No | `30000` | Deadline in milliseconds for each Bitbucket HTTP request |
 | `BITBUCKET_IGNORE_PATTERNS` | No | - | Comma-separated file globs excluded from every PR diff |
 | `BITBUCKET_ENABLE_WRITE_TOOLS` | No | `false` | Set to `true` to allow tools that modify Bitbucket, currently PR comment creation |
 
@@ -126,12 +131,61 @@ Returns the raw diff and structured changed files when available.
     "workspace": "PROJECT_KEY",
     "repository": "my-repository",
     "pull_request_id": 123,
-    "ignore_patterns": ["dist/**", "**/*.generated.ts", "package-lock.json"]
+    "ignore_patterns": ["dist/**", "**/*.generated.ts", "package-lock.json"],
+    "path": "src/service.ts",
+    "context": 5,
+    "ignore_whitespace": true,
+    "renames": true
   }
 }
 ```
 
-Diff output includes `provider`, `pull_request_id`, `rawDiff`, optional `files`, and `truncated`. Truncation respects UTF-8 character boundaries. `ignore_patterns` are combined with `BITBUCKET_IGNORE_PATTERNS` and applied before truncation to both the raw git diff and structured file list.
+Diff output is available both as backward-compatible JSON text and as MCP `structuredContent`, with an advertised output schema. It includes:
+
+- `provider`, `pull_request_id`, `rawDiff`, and `rawDiffBytes`.
+- `truncated` plus `truncationReason`: `input_limit` when the upstream read limit was reached, or `output_limit` when the filtered result exceeded `BITBUCKET_MAX_DIFF_BYTES`.
+- Optional `files` and required `filesStatus`. `filesStatus.complete` is false with reason `max_files`, `max_pages`, or `unsupported`; `returned` always reflects the filtered entries actually returned.
+- Optional `ignored` metadata when exclusions are active.
+
+Complete result:
+
+```json
+{
+  "provider": "cloud",
+  "pull_request_id": 123,
+  "rawDiff": "diff --git ...",
+  "rawDiffBytes": 128,
+  "files": [],
+  "filesStatus": { "available": true, "complete": true, "returned": 0 },
+  "truncated": false
+}
+```
+
+Bounded partial result:
+
+```json
+{
+  "provider": "cloud",
+  "pull_request_id": 123,
+  "rawDiff": "diff --git ...",
+  "rawDiffBytes": 1000000,
+  "files": [{ "status": "modified" }],
+  "filesStatus": {
+    "available": true,
+    "complete": false,
+    "returned": 1,
+    "reason": "max_pages"
+  },
+  "truncated": true,
+  "truncationReason": "output_limit"
+}
+```
+
+Truncated `rawDiff` is a UTF-8-safe review prefix, not necessarily a complete line, hunk, or applicable patch.
+
+Structured file pages are followed until complete or until a configured files/pages bound is reached. An unavailable `diffstat` or `changes` endpoint is reported only after HTTP 404. Authorization, rate-limit, server, malformed-response, timeout, and transport failures fail the tool call rather than silently omitting metadata.
+
+`path` and `renames` are supported for Bitbucket Cloud. `context` maps to Cloud `context` and Server/Data Center `contextLines`. `ignore_whitespace` maps to Cloud `ignore_whitespace` and Server/Data Center `whitespace=ignore-all`. When absent, these controls do not alter provider defaults.
 
 Patterns use repository-relative paths and support `*`, `**`, and `?`. A pattern without `/`, such as `package-lock.json` or `*.png`, matches that filename anywhere. A trailing slash excludes a directory recursively. When exclusions are active, the response includes `ignored.patterns`, `ignored.files`, and `ignored.rawDiffFiltered`. A false `rawDiffFiltered` value means Bitbucket returned a non-git diff format that could not be filtered safely; the raw response is preserved instead of silently dropping content.
 
@@ -192,14 +246,17 @@ Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize 
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/changes`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`POST`, when enabled)
 
-The optional `diffstat` or `changes` request is omitted from the result when the Bitbucket instance does not provide it.
+The optional `diffstat` or `changes` request reports `filesStatus.reason: "unsupported"` after HTTP 404. Other HTTP, timeout, transport, and parsing failures fail the tool call so incomplete metadata is not mistaken for a complete response.
+
+## Atlassian Rovo MCP
+
+Atlassian documents a Cloud-only `bitbucketPullRequest.diff` action, but does not publish its argument schema, output shape, pagination, filtering, or truncation contract. This server therefore keeps direct Bitbucket APIs authoritative. A Rovo adapter should be added only after validating a live `tools/list` schema and controlled diff response; it must remain explicitly configured and cannot replace Server/Data Center support. See [Atlassian's supported-tools page](https://support.atlassian.com/atlassian-rovo-mcp-server/docs/supported-tools/#read).
 
 ## Roadmap
 
 Planned areas for future releases include:
 
-- [ ] Follow pagination for complete Cloud `diffstat` and Server/Data Center `changes` results.
-- [ ] Add request timeouts, retry handling, and clearer rate-limit diagnostics.
+- [ ] Add retry handling and clearer rate-limit diagnostics.
 - [ ] Provide normalized pull request output while retaining access to provider-specific fields.
 - [ ] Add read-only tools for listing pull requests and retrieving commits, comments, and build status.
 - [ ] Offer an optional Streamable HTTP transport while keeping stdio as the default.

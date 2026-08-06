@@ -23,12 +23,17 @@ export interface PullRequestCommentArgs extends PullRequestArgs {
 
 export interface PullRequestDiffArgs extends PullRequestArgs {
   ignore_patterns: string[];
+  path?: string;
+  context?: number;
+  ignore_whitespace?: boolean;
+  renames?: boolean;
 }
 
 export interface ToolHandler {
   name: string;
   description: string;
   inputSchema: Tool["inputSchema"];
+  outputSchema?: Tool["outputSchema"];
   handle(args: unknown, client: BitbucketClient): Promise<CallToolResult>;
 }
 
@@ -63,8 +68,77 @@ export const pullRequestDiffInputSchema: Tool["inputSchema"] = {
       description:
         "Optional file globs to exclude from this diff, such as dist/**, **/*.generated.ts, or package-lock.json.",
     },
+    path: {
+      type: "string",
+      minLength: 1,
+      maxLength: 4_096,
+      description: "Limit the raw diff to one repository-relative path (Bitbucket Cloud only).",
+    },
+    context: {
+      type: "integer",
+      minimum: 0,
+      maximum: 1_000,
+      description: "Number of unchanged context lines around changes.",
+    },
+    ignore_whitespace: {
+      type: "boolean",
+      description: "Ignore whitespace-only changes.",
+    },
+    renames: {
+      type: "boolean",
+      description: "Enable or disable rename detection (Bitbucket Cloud only).",
+    },
   },
   required: ["workspace", "repository", "pull_request_id"],
+  additionalProperties: false,
+};
+
+export const pullRequestDiffOutputSchema: Tool["outputSchema"] = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["cloud", "server"] },
+    pull_request_id: { type: "integer" },
+    rawDiff: { type: "string" },
+    rawDiffBytes: { type: "integer", minimum: 0 },
+    files: { type: "array", items: {} },
+    filesStatus: {
+      type: "object",
+      properties: {
+        available: { type: "boolean" },
+        complete: { type: "boolean" },
+        returned: { type: "integer", minimum: 0 },
+        reason: {
+          type: "string",
+          enum: ["unsupported", "max_files", "max_pages"],
+        },
+      },
+      required: ["available", "complete", "returned"],
+      additionalProperties: false,
+    },
+    truncated: { type: "boolean" },
+    truncationReason: {
+      type: "string",
+      enum: ["input_limit", "output_limit"],
+    },
+    ignored: {
+      type: "object",
+      properties: {
+        patterns: { type: "array", items: { type: "string" } },
+        files: { type: "array", items: { type: "string" } },
+        rawDiffFiltered: { type: "boolean" },
+      },
+      required: ["patterns", "files", "rawDiffFiltered"],
+      additionalProperties: false,
+    },
+  },
+  required: [
+    "provider",
+    "pull_request_id",
+    "rawDiff",
+    "rawDiffBytes",
+    "filesStatus",
+    "truncated",
+  ],
   additionalProperties: false,
 };
 
@@ -85,8 +159,8 @@ export function parsePullRequestArgs(args: unknown): PullRequestArgs {
   }
 
   return {
-    workspace: candidate.workspace,
-    repository: candidate.repository,
+    workspace: candidate.workspace.trim(),
+    repository: candidate.repository.trim(),
     pull_request_id: candidate.pull_request_id as number,
   };
 }
@@ -94,13 +168,43 @@ export function parsePullRequestArgs(args: unknown): PullRequestArgs {
 export function parsePullRequestDiffArgs(args: unknown): PullRequestDiffArgs {
   const pullRequest = parsePullRequestArgs(args);
   const candidate = args as Record<string, unknown>;
+  assertOnlyProperties(candidate, [
+    "workspace",
+    "repository",
+    "pull_request_id",
+    "ignore_patterns",
+    "path",
+    "context",
+    "ignore_whitespace",
+    "renames",
+  ]);
   if (candidate.ignore_patterns !== undefined && !Array.isArray(candidate.ignore_patterns)) {
     throw new TypeError("ignore_patterns must be an array of glob strings");
+  }
+  const path = optionalNonEmptyString(candidate.path, "path");
+  if (
+    candidate.context !== undefined
+    && (!Number.isSafeInteger(candidate.context)
+      || (candidate.context as number) < 0
+      || (candidate.context as number) > 1_000)
+  ) {
+    throw new TypeError("context must be an integer between 0 and 1000");
+  }
+  for (const name of ["ignore_whitespace", "renames"] as const) {
+    if (candidate[name] !== undefined && typeof candidate[name] !== "boolean") {
+      throw new TypeError(`${name} must be a boolean`);
+    }
   }
 
   return {
     ...pullRequest,
     ignore_patterns: normalizeIgnorePatterns(candidate.ignore_patterns as string[] | undefined ?? []),
+    ...(path === undefined ? {} : { path }),
+    ...(candidate.context === undefined ? {} : { context: candidate.context as number }),
+    ...(candidate.ignore_whitespace === undefined
+      ? {}
+      : { ignore_whitespace: candidate.ignore_whitespace as boolean }),
+    ...(candidate.renames === undefined ? {} : { renames: candidate.renames as boolean }),
   };
 }
 
@@ -164,8 +268,23 @@ function optionalNonEmptyString(value: unknown, name: string): string | undefine
   return value;
 }
 
+function assertOnlyProperties(candidate: Record<string, unknown>, allowed: readonly string[]): void {
+  const allowedProperties = new Set(allowed);
+  const unknown = Object.keys(candidate).find((property) => !allowedProperties.has(property));
+  if (unknown !== undefined) {
+    throw new TypeError(`Unknown tool argument: ${unknown}`);
+  }
+}
+
 export function jsonTextResult(value: unknown): CallToolResult {
   return {
     content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+  };
+}
+
+export function structuredJsonResult(value: object): CallToolResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+    structuredContent: value as Record<string, unknown>,
   };
 }
