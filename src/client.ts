@@ -323,7 +323,8 @@ export class BitbucketClient {
       }
     }
     const query = parameters.toString();
-    return `${root}/diff${query === "" ? "" : `?${query}`}`;
+    const endpoint = this.provider === "cloud" ? `${root}/diff` : `${root}.diff`;
+    return `${endpoint}${query === "" ? "" : `?${query}`}`;
   }
 
   private async getPaginatedPullRequestFiles(

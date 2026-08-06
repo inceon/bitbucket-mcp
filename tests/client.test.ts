@@ -93,10 +93,11 @@ describe("BitbucketClient", () => {
     const result = await client.getPullRequestDiff("PROJ", "repo", 9);
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/diff",
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9.diff",
       "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/changes",
     ]);
     expect(result).toMatchObject({ provider: "server", pull_request_id: 9, truncated: false });
+    expect(result.rawDiff).toBe("diff --git a/a.txt b/a.txt");
     expect(result.files).toHaveLength(1);
   });
 
@@ -358,7 +359,7 @@ describe("BitbucketClient", () => {
       ignoreWhitespace: true,
     });
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "https://bitbucket.example.com/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/diff?contextLines=4&whitespace=ignore-all",
+      "https://bitbucket.example.com/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9.diff?contextLines=4&whitespace=ignore-all",
     );
     await expect(client.getPullRequestDiff("PROJ", "repo", 9, { path: "src/a.ts" }))
       .rejects.toThrow("supported only for Bitbucket Cloud");

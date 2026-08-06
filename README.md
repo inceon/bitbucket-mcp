@@ -242,7 +242,7 @@ Cloud URLs are normalized to one `/2.0` API prefix and use:
 Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize to one `/rest/api/1.0` prefix, and use:
 
 - `/projects/{project}/repos/{repository}/pull-requests/{id}`
-- `/projects/{project}/repos/{repository}/pull-requests/{id}/diff`
+- `/projects/{project}/repos/{repository}/pull-requests/{id}.diff` (raw git-style text)
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/changes`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`POST`, when enabled)
 
