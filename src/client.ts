@@ -114,6 +114,17 @@ function utf8Length(value: string): number {
   return bytes;
 }
 
+function extractServerActivityComments(activities: unknown[]): unknown[] {
+  return activities.flatMap((activity) => {
+    if (typeof activity !== "object" || activity === null || !("comment" in activity)) {
+      return [];
+    }
+    const comment = activity.comment;
+    return comment === undefined || comment === null ? [] : [comment];
+  });
+}
+
+
 function truncateUtf8(value: string, maxBytes: number): {
   text: string;
   bytes: number;
@@ -370,7 +381,7 @@ export class BitbucketClient {
     pullRequestId: number,
   ): Promise<PullRequestComments> {
     const root = this.pullRequestPath(workspace, repository, pullRequestId);
-    const endpoint = `${root}/comments`;
+    const endpoint = `${root}/${this.provider === "cloud" ? "comments" : "activities"}`;
     const firstEndpoint = `${endpoint}?${this.provider === "cloud" ? "pagelen" : "limit"}=100`;
     const comments: unknown[] = [];
     const seenContinuations = new Set<string>();
@@ -387,9 +398,12 @@ export class BitbucketClient {
         throw new TypeError("Bitbucket pull request comments response must contain a values array");
       }
 
+      const pageComments = this.provider === "cloud"
+        ? record.values
+        : extractServerActivityComments(record.values);
       const remaining = this.maxCommentCount - comments.length;
-      comments.push(...record.values.slice(0, remaining));
-      if (record.values.length > remaining) {
+      comments.push(...pageComments.slice(0, remaining));
+      if (pageComments.length > remaining) {
         return this.pullRequestCommentsResult(pullRequestId, comments, "max_comments");
       }
 

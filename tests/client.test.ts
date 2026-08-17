@@ -467,15 +467,18 @@ describe("BitbucketClient", () => {
       .rejects.toThrow("supported only for Bitbucket Cloud");
   });
 
-  it("collects paginated Server pull request comments", async () => {
+  it("collects comments from paginated Server pull request activities", async () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        values: [{ id: 1, text: "First" }],
+        values: [
+          { action: "COMMENTED", comment: { id: 1, text: "First" } },
+          { action: "APPROVED" },
+        ],
         isLastPage: false,
         nextPageStart: 100,
       }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        values: [{ id: 2, text: "Second" }],
+        values: [{ action: "COMMENTED", comment: { id: 2, text: "Second" } }],
         isLastPage: true,
       }), { status: 200 }));
     const client = new BitbucketClient(
@@ -486,8 +489,8 @@ describe("BitbucketClient", () => {
     const result = await client.getPullRequestComments("PROJ", "repo", 9);
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/comments?limit=100",
-      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/comments?limit=100&start=100",
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/activities?limit=100",
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/activities?limit=100&start=100",
     ]);
     expect(result).toEqual({
       provider: "server",
@@ -520,7 +523,10 @@ describe("BitbucketClient", () => {
 
   it("bounds pull request comments at the configured count", async () => {
     const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(new Response(JSON.stringify({
-      values: [{ id: 1 }, { id: 2 }],
+      values: [
+        { action: "COMMENTED", comment: { id: 1 } },
+        { action: "COMMENTED", comment: { id: 2 } },
+      ],
       isLastPage: false,
       nextPageStart: 100,
     }), { status: 200 }));
