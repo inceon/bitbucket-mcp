@@ -58,7 +58,7 @@ function serverFile(path: string, type = "MODIFY", oldPath?: string): object {
 describe("BitbucketClient", () => {
   it.each([
     ["https://api.bitbucket.org", "https://api.bitbucket.org/2.0"],
-    ["https://bitbucket.org/2.0/", "https://bitbucket.org/2.0"],
+    ["https://bitbucket.org/2.0/", "https://api.bitbucket.org/2.0"],
     ["https://api.bitbucket.org/2.0/2.0", "https://api.bitbucket.org/2.0"],
   ])("normalizes Cloud URL %s", (url, expected) => {
     expect(new BitbucketClient(config({ url })).baseUrl).toBe(expected);

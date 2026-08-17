@@ -335,6 +335,9 @@ export class BitbucketClient {
 
     const host = configuredUrl.hostname.toLowerCase();
     this.provider = host === "bitbucket.org" || host === "api.bitbucket.org" ? "cloud" : "server";
+    if (host === "bitbucket.org") {
+      configuredUrl.hostname = "api.bitbucket.org";
+    }
     this.baseUrl = appendApiPath(
       configuredUrl,
       this.provider === "cloud" ? "/2.0" : "/rest/api/1.0",
