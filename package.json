@@ -1,6 +1,6 @@
 {
   "name": "my-bitbucket-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server for Bitbucket pull request metadata, diffs, and opt-in comments",
   "repository": {
     "type": "git",
