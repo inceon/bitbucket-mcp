@@ -13,12 +13,26 @@ export type FetchFunction = (input: string | URL | Request, init?: RequestInit) 
 export type DiffTruncationReason = "input_limit" | "output_limit" | "provider_limit";
 export type DiffSource = "provider_raw" | "server_structured";
 export type DiffFilesLimitReason = "max_files" | "max_pages";
+export type CommentLimitReason = "max_comments" | "max_pages";
 
 export interface PullRequestDiffFilesStatus {
   available: boolean;
   complete: boolean;
   returned: number;
   reason?: "unsupported" | DiffFilesLimitReason;
+}
+
+export interface PullRequestCommentsStatus {
+  complete: boolean;
+  returned: number;
+  reason?: CommentLimitReason;
+}
+
+export interface PullRequestComments {
+  provider: BitbucketProvider;
+  pull_request_id: number;
+  comments: unknown[];
+  commentsStatus: PullRequestCommentsStatus;
 }
 
 export interface PullRequestChangedFile {
@@ -286,6 +300,8 @@ export class BitbucketClient {
   private readonly maxDiffBytes: number;
   private readonly maxDiffInputBytes: number;
   private readonly maxJsonBytes: number;
+  private readonly maxCommentCount: number;
+  private readonly maxCommentPages: number;
   private readonly maxDiffFiles: number;
   private readonly maxDiffPages: number;
   private readonly requestTimeoutMs: number;
@@ -313,6 +329,8 @@ export class BitbucketClient {
     this.maxDiffBytes = config.maxDiffBytes;
     this.maxDiffInputBytes = config.maxDiffInputBytes ?? Math.max(config.maxDiffBytes, 10_000_000);
     this.maxJsonBytes = config.maxJsonBytes ?? 10_000_000;
+    this.maxCommentCount = config.maxCommentCount ?? 5_000;
+    this.maxCommentPages = config.maxCommentPages ?? 100;
     this.maxDiffFiles = config.maxDiffFiles ?? 5_000;
     this.maxDiffPages = config.maxDiffPages ?? 100;
     this.requestTimeoutMs = config.requestTimeoutMs ?? 30_000;
@@ -323,6 +341,65 @@ export class BitbucketClient {
 
   async getPullRequest(workspace: string, repository: string, pullRequestId: number): Promise<unknown> {
     return this.requestJson(this.pullRequestPath(workspace, repository, pullRequestId));
+  }
+
+  async getPullRequestComments(
+    workspace: string,
+    repository: string,
+    pullRequestId: number,
+  ): Promise<PullRequestComments> {
+    const root = this.pullRequestPath(workspace, repository, pullRequestId);
+    const endpoint = `${root}/comments`;
+    const firstEndpoint = `${endpoint}?${this.provider === "cloud" ? "pagelen" : "limit"}=100`;
+    const comments: unknown[] = [];
+    const seenContinuations = new Set<string>();
+    let payload = await this.requestJson(firstEndpoint);
+    let pages = 0;
+
+    while (true) {
+      pages += 1;
+      if (typeof payload !== "object" || payload === null) {
+        throw new TypeError("Bitbucket pull request comments response must be an object");
+      }
+      const record = payload as Record<string, unknown>;
+      if (!Array.isArray(record.values)) {
+        throw new TypeError("Bitbucket pull request comments response must contain a values array");
+      }
+
+      const remaining = this.maxCommentCount - comments.length;
+      comments.push(...record.values.slice(0, remaining));
+      if (record.values.length > remaining) {
+        return this.pullRequestCommentsResult(pullRequestId, comments, "max_comments");
+      }
+
+      let continuation: string | undefined;
+      if (this.provider === "cloud") {
+        if (record.next !== undefined && typeof record.next !== "string") {
+          throw new TypeError("Bitbucket Cloud comments next link must be a string");
+        }
+        continuation = record.next as string | undefined;
+      } else if (record.isLastPage === false) {
+        if (!Number.isSafeInteger(record.nextPageStart) || (record.nextPageStart as number) < 0) {
+          throw new TypeError("Bitbucket Server comments response is missing nextPageStart");
+        }
+        continuation = `${endpoint}?limit=100&start=${record.nextPageStart as number}`;
+      }
+
+      if (continuation === undefined) {
+        return this.pullRequestCommentsResult(pullRequestId, comments);
+      }
+      if (comments.length >= this.maxCommentCount) {
+        return this.pullRequestCommentsResult(pullRequestId, comments, "max_comments");
+      }
+      if (pages >= this.maxCommentPages) {
+        return this.pullRequestCommentsResult(pullRequestId, comments, "max_pages");
+      }
+      if (seenContinuations.has(continuation)) {
+        throw new TypeError("Bitbucket pull request comments pagination returned a repeated continuation");
+      }
+      seenContinuations.add(continuation);
+      payload = await this.requestJson(continuation);
+    }
   }
 
   async getPullRequestDiff(
@@ -603,6 +680,22 @@ export class BitbucketClient {
       payload = await this.requestJson(continuation);
     }
   }
+  private pullRequestCommentsResult(
+    pullRequestId: number,
+    comments: unknown[],
+    reason?: CommentLimitReason,
+  ): PullRequestComments {
+    return {
+      provider: this.provider,
+      pull_request_id: pullRequestId,
+      comments,
+      commentsStatus: {
+        complete: reason === undefined,
+        returned: comments.length,
+        ...(reason === undefined ? {} : { reason }),
+      },
+    };
+  }
 
   private authorizationHeader(): string {
     if (this.authType === "basic") {
@@ -619,9 +712,13 @@ export class BitbucketClient {
         throw new Error(`Bitbucket JSON response exceeded ${this.maxJsonBytes} bytes for ${endpoint}`);
       }
       return JSON.parse(responseBody.text) as unknown;
+
     } catch (error) {
       if (error instanceof DOMException && ["AbortError", "TimeoutError"].includes(error.name)) {
-        throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+        throw new Error(
+          `Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`,
+          { cause: error },
+        );
       }
       throw error;
     }
@@ -636,7 +733,10 @@ export class BitbucketClient {
       return await this.readResponseText(response, maxBytes);
     } catch (error) {
       if (error instanceof DOMException && ["AbortError", "TimeoutError"].includes(error.name)) {
-        throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+        throw new Error(
+          `Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`,
+          { cause: error },
+        );
       }
       throw error;
     }
@@ -708,7 +808,10 @@ export class BitbucketClient {
       });
     } catch (error) {
       if (timeoutSignal.aborted) {
-        throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+        throw new Error(
+          `Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`,
+          { cause: error },
+        );
       }
       throw error;
     }
@@ -719,7 +822,10 @@ export class BitbucketClient {
         responseBody = await this.readResponseText(response, 4_096);
       } catch (error) {
         if (error instanceof DOMException && ["AbortError", "TimeoutError"].includes(error.name)) {
-          throw new Error(`Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`);
+          throw new Error(
+            `Bitbucket request timed out after ${this.requestTimeoutMs}ms for ${endpoint}`,
+            { cause: error },
+          );
         }
         throw error;
       }

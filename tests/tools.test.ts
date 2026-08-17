@@ -3,6 +3,7 @@ import type { BitbucketClient, PullRequestDiff } from "../src/client.js";
 import { getPullRequestDiffTool } from "../src/tools/get_diff.js";
 import { toolRegistry } from "../src/tools/index.js";
 import {
+  parsePullRequestArgs,
   parsePullRequestCommentArgs,
   parsePullRequestDiffArgs,
 } from "../src/tools/types.js";
@@ -11,9 +12,40 @@ describe("tool registry", () => {
   it("contains both read-only pull request tools", () => {
     expect(Array.from(toolRegistry.keys())).toEqual([
       "get_pull_request",
+      "get_pull_request_comments",
       "get_pull_request_diff",
       "add_pull_request_comment",
     ]);
+  });
+
+  it("provides purpose, selection guidance, and constraints for every tool", () => {
+    expect(toolRegistry.get("get_pull_request")?.description).toContain(
+      "Use this first",
+    );
+    expect(toolRegistry.get("get_pull_request")?.description).toContain(
+      "does not return file diffs",
+    );
+
+    expect(toolRegistry.get("get_pull_request_diff")?.description).toContain(
+      "Use it for code review",
+    );
+    expect(toolRegistry.get("get_pull_request_diff")?.description).toContain(
+      "truncated by configured size limits",
+    );
+
+    expect(toolRegistry.get("add_pull_request_comment")?.description).toContain(
+      "Use only after identifying a specific, evidence-backed review finding",
+    );
+    expect(toolRegistry.get("add_pull_request_comment")?.description).toContain(
+      "This changes Bitbucket",
+    );
+
+    expect(toolRegistry.get("get_pull_request_comments")?.description).toContain(
+      "before assessing duplicate findings",
+    );
+    expect(toolRegistry.get("get_pull_request_comments")?.description).toContain(
+      "incomplete when configured comment limits are reached",
+    );
   });
 });
 
@@ -59,6 +91,29 @@ describe("pull request comment arguments", () => {
       line_type: "removed",
       line_side: "new",
     })).toThrow("removed lines must use line_side='old'");
+  });
+
+  it("rejects unknown or incomplete line placement arguments", () => {
+    expect(() => parsePullRequestCommentArgs({
+      ...base,
+      file_path: "src/index.ts",
+      line_side: "new",
+    })).toThrow("line_side requires line and line_type");
+    expect(() => parsePullRequestCommentArgs({
+      ...base,
+      unexpected: true,
+    })).toThrow("Unknown tool argument: unexpected");
+  });
+});
+
+describe("pull request arguments", () => {
+  it("rejects unknown properties", () => {
+    expect(() => parsePullRequestArgs({
+      workspace: "team",
+      repository: "repo",
+      pull_request_id: 7,
+      unexpected: true,
+    })).toThrow("Unknown tool argument: unexpected");
   });
 });
 

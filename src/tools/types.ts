@@ -160,11 +160,19 @@ export const pullRequestDiffOutputSchema: Tool["outputSchema"] = {
 };
 
 export function parsePullRequestArgs(args: unknown): PullRequestArgs {
+  const candidate = pullRequestCandidate(args);
+  assertOnlyProperties(candidate, ["workspace", "repository", "pull_request_id"]);
+  return parsePullRequestFields(candidate);
+}
+
+function pullRequestCandidate(args: unknown): Record<string, unknown> {
   if (typeof args !== "object" || args === null) {
     throw new TypeError("Tool arguments must be an object");
   }
+  return args as Record<string, unknown>;
+}
 
-  const candidate = args as Record<string, unknown>;
+function parsePullRequestFields(candidate: Record<string, unknown>): PullRequestArgs {
   if (typeof candidate.workspace !== "string" || candidate.workspace.trim() === "") {
     throw new TypeError("workspace must be a non-empty string");
   }
@@ -183,8 +191,7 @@ export function parsePullRequestArgs(args: unknown): PullRequestArgs {
 }
 
 export function parsePullRequestDiffArgs(args: unknown): PullRequestDiffArgs {
-  const pullRequest = parsePullRequestArgs(args);
-  const candidate = args as Record<string, unknown>;
+  const candidate = pullRequestCandidate(args);
   assertOnlyProperties(candidate, [
     "workspace",
     "repository",
@@ -195,6 +202,7 @@ export function parsePullRequestDiffArgs(args: unknown): PullRequestDiffArgs {
     "ignore_whitespace",
     "renames",
   ]);
+  const pullRequest = parsePullRequestFields(candidate);
   if (candidate.ignore_patterns !== undefined && !Array.isArray(candidate.ignore_patterns)) {
     throw new TypeError("ignore_patterns must be an array of glob strings");
   }
@@ -226,8 +234,19 @@ export function parsePullRequestDiffArgs(args: unknown): PullRequestDiffArgs {
 }
 
 export function parsePullRequestCommentArgs(args: unknown): PullRequestCommentArgs {
-  const pullRequest = parsePullRequestArgs(args);
-  const candidate = args as Record<string, unknown>;
+  const candidate = pullRequestCandidate(args);
+  assertOnlyProperties(candidate, [
+    "workspace",
+    "repository",
+    "pull_request_id",
+    "comment",
+    "file_path",
+    "source_file_path",
+    "line",
+    "line_type",
+    "line_side",
+  ]);
+  const pullRequest = parsePullRequestFields(candidate);
   if (typeof candidate.comment !== "string" || candidate.comment.trim() === "") {
     throw new TypeError("comment must be a non-empty string");
   }
@@ -252,6 +271,9 @@ export function parsePullRequestCommentArgs(args: unknown): PullRequestCommentAr
   }
   if ((line === undefined) !== (lineType === undefined)) {
     throw new TypeError("line and line_type must be provided together");
+  }
+  if (lineSide !== undefined && line === undefined) {
+    throw new TypeError("line_side requires line and line_type");
   }
 
   const resolvedLineSide = line === undefined

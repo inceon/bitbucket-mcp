@@ -53,6 +53,8 @@ describe("loadConfig", () => {
       maxDiffBytes: 200_000,
       maxDiffInputBytes: 10_000_000,
       maxJsonBytes: 10_000_000,
+      maxCommentCount: 5_000,
+      maxCommentPages: 100,
       maxDiffFiles: 5_000,
       maxDiffPages: 100,
       requestTimeoutMs: 30_000,

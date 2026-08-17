@@ -10,7 +10,7 @@ A production-focused [Model Context Protocol](https://modelcontextprotocol.io/) 
 ## Features
 
 - Supports Bitbucket Cloud and self-hosted Bitbucket Server/Data Center.
-- Exposes focused tools for pull request metadata, diffs, and general or inline comments.
+- Exposes focused tools for pull request metadata, diffs, review discussion, and general or inline comments.
 - Supports bearer tokens and basic authentication.
 - Returns raw diffs plus structured changed-file data when Bitbucket provides it.
 - Excludes generated files, folders, or file types through configurable glob patterns.
@@ -64,6 +64,8 @@ Grant the credential only the permissions needed for the tools you enable. Comme
 | `BITBUCKET_MAX_DIFF_BYTES` | No | `200000` | Maximum UTF-8 byte size returned in `rawDiff`; increase explicitly for unusually large-context clients |
 | `BITBUCKET_MAX_DIFF_INPUT_BYTES` | No | `10000000` | Maximum bytes read from an upstream raw diff before stopping |
 | `BITBUCKET_MAX_JSON_BYTES` | No | `10000000` | Maximum bytes read from any Bitbucket JSON response |
+| `BITBUCKET_MAX_COMMENT_COUNT` | No | `5000` | Maximum pull request comments collected across pages |
+| `BITBUCKET_MAX_COMMENT_PAGES` | No | `100` | Maximum pull request comment pages followed |
 | `BITBUCKET_MAX_DIFF_FILES` | No | `5000` | Maximum structured changed-file entries collected across pages |
 | `BITBUCKET_MAX_DIFF_PAGES` | No | `100` | Maximum structured changed-file pages followed |
 | `BITBUCKET_REQUEST_TIMEOUT_MS` | No | `30000` | Deadline in milliseconds for each Bitbucket HTTP request |
@@ -119,6 +121,10 @@ Returns pull request metadata, including its description, state, author, reviewe
   }
 }
 ```
+
+### `get_pull_request_comments`
+
+Returns existing general and inline discussion as provider-native comment objects. Use it before posting a review finding to account for existing feedback. `commentsStatus.complete` is false with reason `max_comments` or `max_pages` when the configured retrieval bounds are reached.
 
 ### `get_pull_request_diff`
 
@@ -241,7 +247,7 @@ Cloud URLs are normalized to one `/2.0` API prefix and use:
 - `/repositories/{workspace}/{repository}/pullrequests/{id}`
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/diff`
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/diffstat`
-- `/repositories/{workspace}/{repository}/pullrequests/{id}/comments` (`POST`, when enabled)
+- `/repositories/{workspace}/{repository}/pullrequests/{id}/comments` (`GET`; `POST` when enabled)
 
 Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize to one `/rest/api/1.0` prefix, and use:
 
@@ -249,7 +255,7 @@ Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize 
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/diff` (structured diff normalized to git-style review text)
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/diff/{path}` (path-scoped structured diff)
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/changes`
-- `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`POST`, when enabled)
+- `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`GET`; `POST` when enabled)
 
 The optional `diffstat` or `changes` request reports `filesStatus.reason: "unsupported"` after HTTP 404. Other HTTP, timeout, transport, and parsing failures fail the tool call so incomplete metadata is not mistaken for a complete response.
 
@@ -263,7 +269,7 @@ Planned areas for future releases include:
 
 - [ ] Add retry handling and clearer rate-limit diagnostics.
 - [ ] Provide normalized pull request output while retaining access to provider-specific fields.
-- [ ] Add read-only tools for listing pull requests and retrieving commits, comments, and build status.
+- [ ] Add read-only tools for listing pull requests and retrieving commits and build status.
 - [ ] Offer an optional Streamable HTTP transport while keeping stdio as the default.
 - [ ] Publish versioned releases with simpler installation and upgrade paths.
 

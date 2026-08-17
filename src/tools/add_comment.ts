@@ -4,7 +4,7 @@ import { jsonTextResult, parsePullRequestCommentArgs } from "./types.js";
 export const addPullRequestCommentTool: ToolHandler = {
   name: "add_pull_request_comment",
   description:
-    "Creates a general, file, or inline line comment on a Bitbucket pull request. This is a write operation and requires BITBUCKET_ENABLE_WRITE_TOOLS=true.",
+    "Create a general, file, or inline review comment on one Bitbucket pull request. Use only after identifying a specific, evidence-backed review finding. Omit file_path and line for a general comment; inline comments require file_path, line, and line_type. This changes Bitbucket and is unavailable unless BITBUCKET_ENABLE_WRITE_TOOLS=true.",
   inputSchema: {
     type: "object",
     properties: {

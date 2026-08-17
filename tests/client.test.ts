@@ -467,6 +467,77 @@ describe("BitbucketClient", () => {
       .rejects.toThrow("supported only for Bitbucket Cloud");
   });
 
+  it("collects paginated Server pull request comments", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ id: 1, text: "First" }],
+        isLastPage: false,
+        nextPageStart: 100,
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ id: 2, text: "Second" }],
+        isLastPage: true,
+      }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com/bitbucket" }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestComments("PROJ", "repo", 9);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/comments?limit=100",
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/comments?limit=100&start=100",
+    ]);
+    expect(result).toEqual({
+      provider: "server",
+      pull_request_id: 9,
+      comments: [{ id: 1, text: "First" }, { id: 2, text: "Second" }],
+      commentsStatus: { complete: true, returned: 2 },
+    });
+  });
+
+  it("follows Cloud pull request comment continuation links", async () => {
+    const next = "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests/7/comments?page=2";
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ id: 1, content: { raw: "First" } }],
+        next,
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ id: 2, content: { raw: "Second" } }],
+      }), { status: 200 }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    const result = await client.getPullRequestComments("team", "repo", 7);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests/7/comments?pagelen=100",
+      next,
+    ]);
+    expect(result.commentsStatus).toEqual({ complete: true, returned: 2 });
+  });
+
+  it("bounds pull request comments at the configured count", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(new Response(JSON.stringify({
+      values: [{ id: 1 }, { id: 2 }],
+      isLastPage: false,
+      nextPageStart: 100,
+    }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com", maxCommentCount: 1 }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestComments("PROJ", "repo", 9);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      comments: [{ id: 1 }],
+      commentsStatus: { complete: false, returned: 1, reason: "max_comments" },
+    });
+  });
+
   it("times out requests with a clear endpoint error", async () => {
     const fetchMock = vi.fn<FetchFunction>((_input, init) => {
       const { promise, reject } = Promise.withResolvers<Response>();
