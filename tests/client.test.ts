@@ -538,6 +538,77 @@ describe("BitbucketClient", () => {
     });
   });
 
+  it("collects paginated Server pull request commits", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ id: "abc123", message: "First" }],
+        isLastPage: false,
+        nextPageStart: 100,
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ id: "def456", message: "Second" }],
+        isLastPage: true,
+      }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com/bitbucket" }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestCommits("PROJ", "repo", 9);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/commits?limit=100",
+      "https://bitbucket.example.com/bitbucket/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/9/commits?limit=100&start=100",
+    ]);
+    expect(result).toEqual({
+      provider: "server",
+      pull_request_id: 9,
+      commits: [{ id: "abc123", message: "First" }, { id: "def456", message: "Second" }],
+      commitsStatus: { complete: true, returned: 2 },
+    });
+  });
+
+  it("follows Cloud pull request commit continuation links", async () => {
+    const next = "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests/7/commits?page=2";
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ hash: "abc123" }],
+        next,
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        values: [{ hash: "def456" }],
+      }), { status: 200 }));
+    const client = new BitbucketClient(config(), fetchMock);
+
+    const result = await client.getPullRequestCommits("team", "repo", 7);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests/7/commits?pagelen=100",
+      next,
+    ]);
+    expect(result.commitsStatus).toEqual({ complete: true, returned: 2 });
+  });
+
+  it("bounds pull request commits at the configured count", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(new Response(JSON.stringify({
+      values: [{ id: "abc123" }, { id: "def456" }],
+      isLastPage: false,
+      nextPageStart: 100,
+    }), { status: 200 }));
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com", maxCommitCount: 1 }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestCommits("PROJ", "repo", 9);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      commits: [{ id: "abc123" }],
+      commitsStatus: { complete: false, returned: 1, reason: "max_commits" },
+    });
+  });
+
   it("times out requests with a clear endpoint error", async () => {
     const fetchMock = vi.fn<FetchFunction>((_input, init) => {
       const { promise, reject } = Promise.withResolvers<Response>();

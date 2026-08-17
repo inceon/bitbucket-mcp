@@ -13,6 +13,8 @@ export interface BitbucketConfig {
   maxJsonBytes?: number;
   maxCommentCount?: number;
   maxCommentPages?: number;
+  maxCommitCount?: number;
+  maxCommitPages?: number;
   maxDiffFiles?: number;
   maxDiffPages?: number;
   requestTimeoutMs?: number;
@@ -25,6 +27,8 @@ const DEFAULT_MAX_DIFF_INPUT_BYTES = 10_000_000;
 const DEFAULT_MAX_JSON_BYTES = 10_000_000;
 const DEFAULT_MAX_COMMENT_COUNT = 5_000;
 const DEFAULT_MAX_COMMENT_PAGES = 100;
+const DEFAULT_MAX_COMMIT_COUNT = 5_000;
+const DEFAULT_MAX_COMMIT_PAGES = 100;
 const DEFAULT_MAX_DIFF_FILES = 5_000;
 const DEFAULT_MAX_DIFF_PAGES = 100;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -78,6 +82,16 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Bitbuc
     DEFAULT_MAX_COMMENT_PAGES,
     "BITBUCKET_MAX_COMMENT_PAGES",
   );
+  const maxCommitCount = positiveInteger(
+    environment.BITBUCKET_MAX_COMMIT_COUNT,
+    DEFAULT_MAX_COMMIT_COUNT,
+    "BITBUCKET_MAX_COMMIT_COUNT",
+  );
+  const maxCommitPages = positiveInteger(
+    environment.BITBUCKET_MAX_COMMIT_PAGES,
+    DEFAULT_MAX_COMMIT_PAGES,
+    "BITBUCKET_MAX_COMMIT_PAGES",
+  );
   const maxDiffFiles = positiveInteger(
     environment.BITBUCKET_MAX_DIFF_FILES,
     DEFAULT_MAX_DIFF_FILES,
@@ -118,6 +132,8 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Bitbuc
     maxDiffInputBytes,
     maxCommentCount,
     maxCommentPages,
+    maxCommitCount,
+    maxCommitPages,
     maxDiffFiles,
     maxDiffPages,
     maxJsonBytes,

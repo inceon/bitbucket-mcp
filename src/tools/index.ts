@@ -1,5 +1,6 @@
 import { addPullRequestCommentTool } from "./add_comment.js";
 import { getPullRequestCommentsTool } from "./get_comments.js";
+import { getPullRequestCommitsTool } from "./get_commits.js";
 import { getPullRequestDiffTool } from "./get_diff.js";
 import { getPullRequestTool } from "./get_pr.js";
 import type { ToolHandler } from "./types.js";
@@ -7,6 +8,7 @@ import type { ToolHandler } from "./types.js";
 const handlers: ToolHandler[] = [
   getPullRequestTool,
   getPullRequestCommentsTool,
+  getPullRequestCommitsTool,
   getPullRequestDiffTool,
   addPullRequestCommentTool,
 ];

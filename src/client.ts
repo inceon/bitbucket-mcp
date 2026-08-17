@@ -14,6 +14,7 @@ export type DiffTruncationReason = "input_limit" | "output_limit" | "provider_li
 export type DiffSource = "provider_raw" | "server_structured";
 export type DiffFilesLimitReason = "max_files" | "max_pages";
 export type CommentLimitReason = "max_comments" | "max_pages";
+export type CommitLimitReason = "max_commits" | "max_pages";
 
 export interface PullRequestDiffFilesStatus {
   available: boolean;
@@ -33,6 +34,19 @@ export interface PullRequestComments {
   pull_request_id: number;
   comments: unknown[];
   commentsStatus: PullRequestCommentsStatus;
+}
+
+export interface PullRequestCommitsStatus {
+  complete: boolean;
+  returned: number;
+  reason?: CommitLimitReason;
+}
+
+export interface PullRequestCommits {
+  provider: BitbucketProvider;
+  pull_request_id: number;
+  commits: unknown[];
+  commitsStatus: PullRequestCommitsStatus;
 }
 
 export interface PullRequestChangedFile {
@@ -302,6 +316,8 @@ export class BitbucketClient {
   private readonly maxJsonBytes: number;
   private readonly maxCommentCount: number;
   private readonly maxCommentPages: number;
+  private readonly maxCommitCount: number;
+  private readonly maxCommitPages: number;
   private readonly maxDiffFiles: number;
   private readonly maxDiffPages: number;
   private readonly requestTimeoutMs: number;
@@ -331,6 +347,8 @@ export class BitbucketClient {
     this.maxJsonBytes = config.maxJsonBytes ?? 10_000_000;
     this.maxCommentCount = config.maxCommentCount ?? 5_000;
     this.maxCommentPages = config.maxCommentPages ?? 100;
+    this.maxCommitCount = config.maxCommitCount ?? 5_000;
+    this.maxCommitPages = config.maxCommitPages ?? 100;
     this.maxDiffFiles = config.maxDiffFiles ?? 5_000;
     this.maxDiffPages = config.maxDiffPages ?? 100;
     this.requestTimeoutMs = config.requestTimeoutMs ?? 30_000;
@@ -396,6 +414,65 @@ export class BitbucketClient {
       }
       if (seenContinuations.has(continuation)) {
         throw new TypeError("Bitbucket pull request comments pagination returned a repeated continuation");
+      }
+      seenContinuations.add(continuation);
+      payload = await this.requestJson(continuation);
+    }
+  }
+
+  async getPullRequestCommits(
+    workspace: string,
+    repository: string,
+    pullRequestId: number,
+  ): Promise<PullRequestCommits> {
+    const root = this.pullRequestPath(workspace, repository, pullRequestId);
+    const endpoint = `${root}/commits`;
+    const firstEndpoint = `${endpoint}?${this.provider === "cloud" ? "pagelen" : "limit"}=100`;
+    const commits: unknown[] = [];
+    const seenContinuations = new Set<string>();
+    let payload = await this.requestJson(firstEndpoint);
+    let pages = 0;
+
+    while (true) {
+      pages += 1;
+      if (typeof payload !== "object" || payload === null) {
+        throw new TypeError("Bitbucket pull request commits response must be an object");
+      }
+      const record = payload as Record<string, unknown>;
+      if (!Array.isArray(record.values)) {
+        throw new TypeError("Bitbucket pull request commits response must contain a values array");
+      }
+
+      const remaining = this.maxCommitCount - commits.length;
+      commits.push(...record.values.slice(0, remaining));
+      if (record.values.length > remaining) {
+        return this.pullRequestCommitsResult(pullRequestId, commits, "max_commits");
+      }
+
+      let continuation: string | undefined;
+      if (this.provider === "cloud") {
+        if (record.next !== undefined && typeof record.next !== "string") {
+          throw new TypeError("Bitbucket Cloud commits next link must be a string");
+        }
+        continuation = record.next as string | undefined;
+      } else if (record.isLastPage === false) {
+        if (!Number.isSafeInteger(record.nextPageStart) || (record.nextPageStart as number) < 0) {
+          throw new TypeError("Bitbucket Server commits response is missing nextPageStart");
+        }
+        continuation = `${endpoint}?limit=100&start=${record.nextPageStart as number}`;
+      }
+
+      if (continuation === undefined) {
+        return this.pullRequestCommitsResult(pullRequestId, commits);
+      }
+      if (commits.length >= this.maxCommitCount) {
+        return this.pullRequestCommitsResult(pullRequestId, commits, "max_commits");
+      }
+      if (pages >= this.maxCommitPages) {
+        return this.pullRequestCommitsResult(pullRequestId, commits, "max_pages");
+      }
+      if (seenContinuations.has(continuation)) {
+        throw new TypeError("Bitbucket pull request commits pagination returned a repeated continuation");
       }
       seenContinuations.add(continuation);
       payload = await this.requestJson(continuation);
@@ -692,6 +769,22 @@ export class BitbucketClient {
       commentsStatus: {
         complete: reason === undefined,
         returned: comments.length,
+        ...(reason === undefined ? {} : { reason }),
+      },
+    };
+  }
+  private pullRequestCommitsResult(
+    pullRequestId: number,
+    commits: unknown[],
+    reason?: CommitLimitReason,
+  ): PullRequestCommits {
+    return {
+      provider: this.provider,
+      pull_request_id: pullRequestId,
+      commits,
+      commitsStatus: {
+        complete: reason === undefined,
+        returned: commits.length,
         ...(reason === undefined ? {} : { reason }),
       },
     };

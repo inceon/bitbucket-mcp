@@ -13,6 +13,7 @@ describe("tool registry", () => {
     expect(Array.from(toolRegistry.keys())).toEqual([
       "get_pull_request",
       "get_pull_request_comments",
+      "get_pull_request_commits",
       "get_pull_request_diff",
       "add_pull_request_comment",
     ]);
@@ -45,6 +46,13 @@ describe("tool registry", () => {
     );
     expect(toolRegistry.get("get_pull_request_comments")?.description).toContain(
       "incomplete when configured comment limits are reached",
+    );
+
+    expect(toolRegistry.get("get_pull_request_commits")?.description).toContain(
+      "identify change provenance",
+    );
+    expect(toolRegistry.get("get_pull_request_commits")?.description).toContain(
+      "incomplete when configured commit limits are reached",
     );
   });
 });
