@@ -144,6 +144,57 @@ describe("BitbucketClient", () => {
     expect(result.files).toEqual([{ path: "a.txt", status: "modified" }]);
   });
 
+  it("returns Server diffs when binary or asset entries omit hunks", async () => {
+    const fetchMock = vi.fn<FetchFunction>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        diffs: [
+          {
+            source: { toString: "a.txt" },
+            destination: { toString: "a.txt" },
+            hunks: [{
+              sourceLine: 1,
+              sourceSpan: 1,
+              destinationLine: 1,
+              destinationSpan: 1,
+              segments: [
+                { type: "REMOVED", lines: [{ line: "old" }] },
+                { type: "ADDED", lines: [{ line: "new" }] },
+              ],
+            }],
+          },
+          {
+            source: { toString: "logo.png" },
+            destination: { toString: "logo.png" },
+            binary: true,
+          },
+          {
+            destination: { toString: "empty-directory/.gitkeep" },
+          },
+        ],
+      }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          values: [
+            serverFile("a.txt"),
+            serverFile("logo.png"),
+            serverFile("empty-directory/.gitkeep", "ADD"),
+          ],
+        }), { status: 200 }),
+      );
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com" }),
+      fetchMock,
+    );
+
+    const result = await client.getPullRequestDiff("PROJ", "repo", 9);
+
+    expect(result.rawDiff).toContain("@@ -1,1 +1,1 @@\n-old\n+new\n");
+    expect(result.rawDiff).toContain("Binary files a/logo.png and b/logo.png differ\n");
+    expect(result.rawDiff).toContain(
+      "diff --git a/empty-directory/.gitkeep b/empty-directory/.gitkeep\n",
+    );
+  });
+
   it("filters normalized Server diffs and reports provider truncation", async () => {
     const fetchMock = vi.fn<FetchFunction>()
       .mockResolvedValueOnce(new Response(JSON.stringify(serverDiff(true)), { status: 200 }))

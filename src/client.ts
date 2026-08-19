@@ -185,7 +185,7 @@ const ServerDiffHunkSchema = z.object({
 const ServerDiffEntrySchema = z.object({
   source: ServerDiffPathSchema.nullish(),
   destination: ServerDiffPathSchema.nullish(),
-  hunks: z.array(ServerDiffHunkSchema),
+  hunks: z.array(ServerDiffHunkSchema).default([]),
   binary: z.boolean().optional(),
   percentUnchanged: z.number().optional(),
   truncated: z.boolean().optional(),
