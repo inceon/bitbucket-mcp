@@ -678,6 +678,67 @@ describe("BitbucketClient", () => {
       .rejects.toThrow("timed out after 5ms");
   });
 
+  it("creates a Cloud pull request with branch names", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 95 }), { status: 201 }),
+    );
+    const client = new BitbucketClient(config({ enableWriteTools: true }), fetchMock);
+
+    await client.createPullRequest("team", "repo", {
+      sourceBranch: "bugfix/issue-1",
+      destinationBranch: "master",
+      title: "Fix issue",
+      description: "Correct the failing flow.",
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://api.bitbucket.org/2.0/repositories/team/repo/pullrequests",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({
+      title: "Fix issue",
+      description: "Correct the failing flow.",
+      source: { branch: { name: "bugfix/issue-1" } },
+      destination: { branch: { name: "master" } },
+    }));
+  });
+
+  it("creates a Server pull request with branch refs", async () => {
+    const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
+      new Response(JSON.stringify({ id: 96 }), { status: 201 }),
+    );
+    const client = new BitbucketClient(
+      config({ url: "https://bitbucket.example.com", enableWriteTools: true }),
+      fetchMock,
+    );
+
+    await client.createPullRequest("PROJ", "repo", {
+      sourceBranch: "bugfix/issue-1",
+      destinationBranch: "master",
+      title: "Fix issue",
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "https://bitbucket.example.com/rest/api/1.0/projects/PROJ/repos/repo/pull-requests",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({
+      title: "Fix issue",
+      fromRef: { id: "refs/heads/bugfix/issue-1" },
+      toRef: { id: "refs/heads/master" },
+    }));
+  });
+
+  it("rejects pull request creation unless write tools are explicitly enabled", async () => {
+    const fetchMock = vi.fn<FetchFunction>();
+    const client = new BitbucketClient(config(), fetchMock);
+
+    await expect(client.createPullRequest("team", "repo", {
+      sourceBranch: "bugfix/issue-1",
+      destinationBranch: "master",
+      title: "Fix issue",
+    })).rejects.toThrow("BITBUCKET_ENABLE_WRITE_TOOLS=true");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("creates a Cloud pull request comment with Cloud's request shape", async () => {
     const fetchMock = vi.fn<FetchFunction>().mockResolvedValue(
       new Response(JSON.stringify({ id: 88, content: { raw: "Looks good" } }), { status: 201 }),

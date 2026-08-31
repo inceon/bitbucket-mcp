@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BitbucketClient, PullRequestDiff } from "../src/client.js";
+import { createPullRequestTool } from "../src/tools/create_pr.js";
 import { getPullRequestDiffTool } from "../src/tools/get_diff.js";
 import { toolRegistry } from "../src/tools/index.js";
 import {
+  parseCreatePullRequestArgs,
   parsePullRequestArgs,
   parsePullRequestCommentArgs,
   parsePullRequestDiffArgs,
@@ -16,6 +18,7 @@ describe("tool registry", () => {
       "get_pull_request_commits",
       "get_pull_request_diff",
       "add_pull_request_comment",
+      "create_pull_request",
     ]);
   });
 
@@ -54,6 +57,58 @@ describe("tool registry", () => {
     expect(toolRegistry.get("get_pull_request_commits")?.description).toContain(
       "incomplete when configured commit limits are reached",
     );
+
+    expect(toolRegistry.get("create_pull_request")?.description).toContain(
+      "Use after the source branch is pushed",
+    );
+    expect(toolRegistry.get("create_pull_request")?.description).toContain(
+      "This changes Bitbucket",
+    );
+  });
+
+});
+
+describe("create pull request arguments", () => {
+  const base = {
+    workspace: "team",
+    repository: "repo",
+    source_branch: "bugfix/issue-1",
+    destination_branch: "master",
+    title: "Fix issue",
+  };
+
+  it("parses an optional description", () => {
+    expect(parseCreatePullRequestArgs({
+      ...base,
+      description: "Correct the failing flow.",
+    })).toEqual({
+      ...base,
+      description: "Correct the failing flow.",
+    });
+  });
+
+  it("rejects missing branch data and unknown properties", () => {
+    const withoutSource = Object.fromEntries(
+      Object.entries(base).filter(([key]) => key !== "source_branch"),
+    );
+    expect(() => parseCreatePullRequestArgs(withoutSource))
+      .toThrow("workspace, repository, source_branch, destination_branch, and title are required");
+    expect(() => parseCreatePullRequestArgs({ ...base, unexpected: true }))
+      .toThrow("Unknown tool argument: unexpected");
+  });
+
+  it("passes normalized input to the client", async () => {
+    const createPullRequest = vi.fn().mockResolvedValue({ id: 12 });
+    const client = { createPullRequest } as unknown as BitbucketClient;
+
+    await createPullRequestTool.handle({ ...base, description: "Correct the failing flow." }, client);
+
+    expect(createPullRequest).toHaveBeenCalledWith("team", "repo", {
+      sourceBranch: "bugfix/issue-1",
+      destinationBranch: "master",
+      title: "Fix issue",
+      description: "Correct the failing flow.",
+    });
   });
 });
 

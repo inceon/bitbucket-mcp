@@ -92,6 +92,13 @@ export interface PullRequestCommentInput {
   lineSide?: CommentLineSide;
 }
 
+export interface CreatePullRequestInput {
+  sourceBranch: string;
+  destinationBranch: string;
+  title: string;
+  description?: string;
+}
+
 function appendApiPath(url: URL, marker: string): URL {
   const normalized = new URL(url.origin);
   const path = url.pathname.replace(/\/+$/, "");
@@ -574,6 +581,43 @@ export class BitbucketClient {
       }
       throw error;
     }
+  }
+
+  async createPullRequest(
+    workspace: string,
+    repository: string,
+    input: CreatePullRequestInput,
+  ): Promise<unknown> {
+    if (!this.enableWriteTools) {
+      throw new Error(
+        "Pull request creation is disabled. Set BITBUCKET_ENABLE_WRITE_TOOLS=true to enable write tools.",
+      );
+    }
+
+    const encodedWorkspace = encodePathSegment(workspace);
+    const encodedRepository = encodePathSegment(repository);
+    const endpoint = this.provider === "cloud"
+      ? `/repositories/${encodedWorkspace}/${encodedRepository}/pullrequests`
+      : `/projects/${encodedWorkspace}/repos/${encodedRepository}/pull-requests`;
+    const body = this.provider === "cloud"
+      ? {
+        title: input.title,
+        ...(input.description === undefined ? {} : { description: input.description }),
+        source: { branch: { name: input.sourceBranch } },
+        destination: { branch: { name: input.destinationBranch } },
+      }
+      : {
+        title: input.title,
+        ...(input.description === undefined ? {} : { description: input.description }),
+        fromRef: { id: `refs/heads/${input.sourceBranch}` },
+        toRef: { id: `refs/heads/${input.destinationBranch}` },
+      };
+
+    return this.requestJson(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
   }
 
   async addPullRequestComment(

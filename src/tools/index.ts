@@ -1,4 +1,5 @@
 import { addPullRequestCommentTool } from "./add_comment.js";
+import { createPullRequestTool } from "./create_pr.js";
 import { getPullRequestCommentsTool } from "./get_comments.js";
 import { getPullRequestCommitsTool } from "./get_commits.js";
 import { getPullRequestDiffTool } from "./get_diff.js";
@@ -11,6 +12,7 @@ const handlers: ToolHandler[] = [
   getPullRequestCommitsTool,
   getPullRequestDiffTool,
   addPullRequestCommentTool,
+  createPullRequestTool,
 ];
 
 export const toolRegistry = new Map<string, ToolHandler>(

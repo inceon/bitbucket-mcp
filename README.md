@@ -72,7 +72,7 @@ Grant the credential only the permissions needed for the tools you enable. Comme
 | `BITBUCKET_MAX_DIFF_PAGES` | No | `100` | Maximum structured changed-file pages followed |
 | `BITBUCKET_REQUEST_TIMEOUT_MS` | No | `30000` | Deadline in milliseconds for each Bitbucket HTTP request |
 | `BITBUCKET_IGNORE_PATTERNS` | No | - | Comma-separated file globs excluded from every PR diff |
-| `BITBUCKET_ENABLE_WRITE_TOOLS` | No | `false` | Set to `true` to allow tools that modify Bitbucket, currently PR comment creation |
+| `BITBUCKET_ENABLE_WRITE_TOOLS` | No | `false` | Set to `true` to allow tools that modify Bitbucket: PR creation and comments |
 
 The server writes startup errors only to stderr and redacts configured credentials from Bitbucket HTTP error snippets.
 
@@ -244,6 +244,10 @@ Use `line_type` values `added`, `removed`, or `context`. Added lines default to 
 
 The authenticated Bitbucket user becomes the comment author. Review the target workspace, repository, pull request ID, and comment text before approving the tool call in your MCP client.
 
+### `create_pull_request`
+
+Creates a pull request from a pushed `source_branch` into `destination_branch`. This write operation requires `BITBUCKET_ENABLE_WRITE_TOOLS=true`. Supply a title and verify the workspace, repository, and target branch before approval; the authenticated Bitbucket user becomes the author.
+
 ## Provider behavior
 
 The URL host determines the provider. `bitbucket.org` and `api.bitbucket.org` use Bitbucket Cloud; all other hosts use Server/Data Center.
@@ -254,6 +258,7 @@ Cloud URLs are normalized to one `/2.0` API prefix and use:
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/diff`
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/diffstat`
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/comments` (`GET`; `POST` when enabled)
+- `/repositories/{workspace}/{repository}/pullrequests` (`POST` when enabled)
 - `/repositories/{workspace}/{repository}/pullrequests/{id}/commits` (`GET`)
 
 Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize to one `/rest/api/1.0` prefix, and use:
@@ -263,6 +268,7 @@ Server/Data Center URLs preserve a context path such as `/bitbucket`, normalize 
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/diff/{path}` (path-scoped structured diff)
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/changes`
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/comments` (`GET`; `POST` when enabled)
+- `/projects/{project}/repos/{repository}/pull-requests` (`POST` when enabled)
 - `/projects/{project}/repos/{repository}/pull-requests/{id}/commits` (`GET`)
 
 The optional `diffstat` or `changes` request reports `filesStatus.reason: "unsupported"` after HTTP 404. Other HTTP, timeout, transport, and parsing failures fail the tool call so incomplete metadata is not mistaken for a complete response.
@@ -297,7 +303,7 @@ The command registry keeps each MCP tool isolated under `src/tools`. See [CONTRI
 
 ## Security
 
-This server handles credentials in memory and sends them only to the configured `BITBUCKET_URL`. Review that URL carefully before starting the server. Enabling write tools allows connected MCP clients to publish PR comments as the authenticated Bitbucket user. To report a vulnerability privately, follow [SECURITY.md](SECURITY.md).
+This server handles credentials in memory and sends them only to the configured `BITBUCKET_URL`. Review that URL carefully before starting the server. Enabling write tools allows connected MCP clients to create pull requests and publish PR comments as the authenticated Bitbucket user. To report a vulnerability privately, follow [SECURITY.md](SECURITY.md).
 
 ## License
 

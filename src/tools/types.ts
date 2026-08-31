@@ -29,6 +29,15 @@ export interface PullRequestDiffArgs extends PullRequestArgs {
   renames?: boolean;
 }
 
+export interface CreatePullRequestArgs {
+  workspace: string;
+  repository: string;
+  source_branch: string;
+  destination_branch: string;
+  title: string;
+  description?: string;
+}
+
 export interface ToolHandler {
   name: string;
   description: string;
@@ -230,6 +239,39 @@ export function parsePullRequestDiffArgs(args: unknown): PullRequestDiffArgs {
       ? {}
       : { ignore_whitespace: candidate.ignore_whitespace as boolean }),
     ...(candidate.renames === undefined ? {} : { renames: candidate.renames as boolean }),
+  };
+}
+
+export function parseCreatePullRequestArgs(args: unknown): CreatePullRequestArgs {
+  const candidate = pullRequestCandidate(args);
+  assertOnlyProperties(candidate, [
+    "workspace",
+    "repository",
+    "source_branch",
+    "destination_branch",
+    "title",
+    "description",
+  ]);
+  const workspace = optionalNonEmptyString(candidate.workspace, "workspace");
+  const repository = optionalNonEmptyString(candidate.repository, "repository");
+  const sourceBranch = optionalNonEmptyString(candidate.source_branch, "source_branch");
+  const destinationBranch = optionalNonEmptyString(candidate.destination_branch, "destination_branch");
+  const title = optionalNonEmptyString(candidate.title, "title");
+  if (workspace === undefined || repository === undefined || sourceBranch === undefined
+    || destinationBranch === undefined || title === undefined) {
+    throw new TypeError("workspace, repository, source_branch, destination_branch, and title are required");
+  }
+  if (candidate.description !== undefined && typeof candidate.description !== "string") {
+    throw new TypeError("description must be a string");
+  }
+
+  return {
+    workspace,
+    repository,
+    source_branch: sourceBranch,
+    destination_branch: destinationBranch,
+    title,
+    ...(candidate.description === undefined ? {} : { description: candidate.description }),
   };
 }
 
